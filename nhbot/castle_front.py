@@ -258,7 +258,11 @@ class FrontDoor:
 
     def active(self):
         """Cheap test: on the castle's west side with the lift plan given up (or none), a way to open the front."""
-        if not jf_config.FRONT_DOOR or self.done or not self.on_castle():
+        if not jf_config.FRONT_DOOR or not self.on_castle():
+            return False
+        if self._returning_for_valley():
+            return not self.agent.character.prop.polymorph
+        if self.done:
             return False
         if self.dive.castle.active():
             return False   # the passage plan (a lift, cold, a wish) goes first
@@ -672,7 +676,92 @@ class FrontDoor:
 
     # ------------------------------------------------------------------ FRONT_V3 (front-strong lane)
 
+    def _returning_for_valley(self):
+        return ('wand' in self.logged and {'bell', 'orb'} <= self.dive.quest_route.carry
+                and not getattr(self, '_valley_unreachable', False))
+
+    def _valley_step(self):
+        """Cross the already looted Castle to its trap doors behind the throne."""
+        agent = self.agent
+        x, y = pos = self._pos()
+        self._mile('return', 'carrying the Bell and Orb to the Valley')
+        if self._held() and self._held_escape():
+            return True
+        if x < 0:
+            # The west-side maze is diggable. First gain the courtyard's latitude
+            # on this side of its moat, then pass straight east on dry ground.
+            castle = self.dive.castle
+            direction = 'n' if y > 8 else 's' if y < 8 else 'e'
+            dx, dy = {'n': (0, -1), 's': (0, 1), 'e': (1, 0)}[direction]
+            nxt = x + dx, y + dy
+            if self._monster_at(nxt):
+                return self._attack_at(nxt)
+            if not self._walkable(nxt) and not self.tries[('valley tunnel', pos, direction)]:
+                wand = self._usable('digging')
+                if wand is not None:
+                    self.tries[('valley tunnel', pos, direction)] += 1
+                    self._set_state('digging a dry approach to the Castle courtyard')
+                    agent.zap(wand, direction)
+                    return True
+            if self._walkable(nxt) and not self._boulder(nxt):
+                return self._walk_dir(direction, 'along the dry approach to the Castle')
+            if self.dive.digging_tool() is not None and castle._dig_toward((0, 8)):
+                return True
+            return self._go((1, 8), 'to the Castle courtyard')
+        if x <= 4:
+            if not self._open() or getattr(self, '_gate_sealed', False):
+                instrument = castle_music.instrument(self)
+                if instrument is not None:
+                    acted = castle_music.open_bridge(self, instrument)
+                else:
+                    bell = self._bridge_bell()
+                    if bell is not None:
+                        acted = self._ring_bridge_bell(bell)
+                    else:
+                        # Confusion or deafness may temporarily prevent playing an owned instrument.
+                        if (agent.character.prop.confusion or agent.character.prop.stun
+                                or agent.character.prop.hallu or agent.blstats.prop_mask & nh.BL_MASK_DEAF):
+                            if self.tries['valley hearing'] < 180:
+                                self.tries['valley hearing'] += 1
+                                if pos != (2, 8):
+                                    return self._go((2, 8), 'away from the moat until the hero can play')
+                                agent.search()
+                                return True
+                        acted = self._open_step()
+                if self.opened:
+                    self._gate_sealed = False
+                    self._gate_closed = False
+                return acted
+            if not self._span_dry():
+                return self._fill_step()
+            if pos != (4, 8):
+                return self._go((4, 8), 'to the open Castle entrance')
+        if x <= 26 and y != 8:
+            return self._go((min(max(x, 7), 14), 8), 'to the front hallway')
+        if x < 27:
+            return self._walk_dir('e', 'through the Castle entrance')
+        if x < 37 or (x == 37 and y != 8):
+            return self._go((37, 8), 'to the east wall of the throne room')
+        if pos == (37, 8) and self._sym((38, 8)) in G.WALL:
+            self.tries['find valley door'] += 1
+            if self.tries['find valley door'] <= 80:
+                self._set_state('searching for the throne room east door')
+                agent.search()
+                return True
+        if y != 8:
+            return self._go((40, 8), 'to the nearest eastern trap door')
+        if x in (40, 44, 48, 52, 55) and self._sym(pos) == SS.S_trap_door:
+            self._set_state('taking a Castle trap door to the Valley')
+            agent.move('>')
+            return True
+        if x < 55:
+            return self._walk_dir('e', 'along the trap-door corridor')
+        self._valley_unreachable = True
+        return False
+
     def _step_v3(self):
+        if self._returning_for_valley():
+            return self._valley_step()
         agent = self.agent
         pos = self._pos()
         if not self.logged:

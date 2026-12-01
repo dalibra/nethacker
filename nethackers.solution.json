@@ -1,8 +1,9 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-castle-to-quest",
+  "name": "val-quest-to-valley",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@7ff122730f5feba86c29c755cb6ddccabc860459",
     "github.com/dalibra/nethacker@77843e1d398ffe5a4be7d310f04beff64c468684",
     "github.com/dalibra/nethacker@9f7d9298a38337375f86b2604b6a5e22e6c6cd85",
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
