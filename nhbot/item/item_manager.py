@@ -429,9 +429,7 @@ class ItemManager:
             else:
                 name = naming
 
-        if name.lower() in ('the orb of fate', 'orb of fate'):
-            name = 'crystal ball'
-        elif name == 'Excalibur':
+        if name == 'Excalibur':
             name = 'long sword'
             dmg_bonus = 5.5  # 1d10
             to_hit_bonus = 3  # 1d5

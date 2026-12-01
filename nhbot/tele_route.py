@@ -142,9 +142,6 @@ def route_wish(agent):
         return None
     if _charging_wanted(agent):
         return WISH_CHARGING
-    if jf_config.QUEST_KIT:
-        from . import quest_kit
-        return quest_kit.wish(agent)
     if not _tc_known(agent):
         # the ring is worth a wish when more wishes follow (a wand: the scrolls come next) -- and with TC_ROUTE even
         # a single one (fountain demon, throne, lamp): 9 of 12 revealed castle kits carry teleport scrolls, 1 in 8
@@ -222,8 +219,8 @@ def teleport_route_strategy(agent):
             yield False
             return
         bl = agent.blstats
-        ring = None if jf_config.QUEST_KIT else tc_ring(agent)
-        scrolls = None if jf_config.QUEST_KIT else tele_scrolls(agent)
+        ring = tc_ring(agent)
+        scrolls = tele_scrolls(agent)
         wand = wishing_wand(agent)
         if ring is None and scrolls is None and wand is None:
             yield False

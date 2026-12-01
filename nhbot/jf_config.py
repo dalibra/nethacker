@@ -6,10 +6,6 @@ JF_CFG, so submissions always run these defaults.
 import json
 import os
 
-QUEST_KIT = False
-QUEST_ARMOR = False
-QUEST_POISON = False
-
 # Fixes that change the levelling tour. Split by WHEN they first change a game:
 # LATE: only at a specific hazard (gas spore next to the pet, cockatrice corpse, passive-damage
 #   monster, deadly status, empty wand) -- the elite's early game is untouched until then.

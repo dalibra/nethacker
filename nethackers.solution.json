@@ -1,6 +1,6 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-quest-route",
+  "name": "val-castle-guard",
   "root": ".",
   "parents": [
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",

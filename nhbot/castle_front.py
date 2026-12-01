@@ -106,6 +106,7 @@ class FrontDoor:
         self.scare_at = set()        # map squares where we dropped a scroll of scare monster
         self.phase = None            # 'wand' once in the throne room
         self.tower_i = 0             # index into TOWER_ORDER
+        self.tower_order = None
         self.chest_fail = 0
 
     # ------------------------------------------------------------------ helpers
@@ -219,6 +220,8 @@ class FrontDoor:
         if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
                 (self._pos()[0] >= 57 and self.phase != 'wand') or c._floating() or c._cold_source() is not None:
             return False
+        if getattr(self, '_gate_sealed', False):
+            return True
         if self._open():
             return True
         if self._usable('opening') is not None and self.tries[('zap', 'opening')] < 4:
@@ -236,7 +239,8 @@ class FrontDoor:
             return False
         if self._pos()[0] >= 57 and self.phase != 'wand':
             return False   # east side: the back door is the castle logic's (the NE/SE towers are x 56-60)
-        return self._open() or self._opener() is not None or castle_music.instrument(self) is not None
+        return getattr(self, '_gate_sealed', False) or self._open() or self._opener() is not None or \
+            castle_music.instrument(self) is not None
 
     def strategy(self):
         """Keeps control for the whole front-door plan; the emergency layer (prayer, potions) and the minotaur guard
@@ -566,7 +570,7 @@ class FrontDoor:
     def _door(self, p):
         return self._sym(p) in G.DOORS
 
-    def _path(self, start, target):
+    def _path(self, start, target, avoid_monsters=False):
         """Shortest walk over squares the level map knows as walkable (not boulders), one step at a time: the
         agent's BFS keeps off the moat-edge squares castle_logic forbids, and those are exactly where we work.
         No diagonal step through a door or squeezed between two walls (> 600 weight: 'carrying too much')."""
@@ -583,6 +587,8 @@ class FrontDoor:
                 if n != target and (not self._walkable(n) or self._boulder(n)):
                     continue
                 if n == target and self._boulder(n):
+                    continue
+                if avoid_monsters and n != target and self._monster_at(n):
                     continue
                 if dx and dy and (self._door(p) or self._door(n) or
                                   (not self._walkable((p[0] + dx, p[1])) and not self._walkable((p[0], p[1] + dy)))):
@@ -602,7 +608,9 @@ class FrontDoor:
         agent = self.agent
         here = self._pos()
         self._set_state(f'walking {why} {p}')
-        path = self._path(here, p)
+        path = self._path(here, p, avoid_monsters=True) if self.phase == 'wand' and here in THRONE_ROOM else None
+        if path is None:
+            path = self._path(here, p)
         if not path:
             if self._open() and self.dive.castle._smash_boulder(clear_pile=True):
                 return True
@@ -647,7 +655,22 @@ class FrontDoor:
             self.span_filled = True   # a monster on the span later hides the floor (fs4-k4 s7 stopped on it)
         if self._held() and self._held_escape():
             return True
-        if not (self._open() and self._span_dry()):
+        music_position = pos in castle_music.PLAY_SPOTS
+        if (not music_position or self._open()) and castle_music.disrupt_guards(self):
+            return True
+        if castle_music.gate_watch(self):
+            return True
+        if castle_music.stock_inner_gate(self):
+            return True
+        if getattr(self, '_gate_sealed', False) and self.hold_i == 1 and pos in (HALL_HOLD, (26, 8)) and \
+                self._hp_frac() >= 0.45 and not agent.character.prop.stun and not agent.character.prop.confusion:
+            if pos == HALL_HOLD:
+                self._mile('hall_hold', 'at the entrance to the throne room')
+            self.hold_over = True
+            return self._walk_dir('e', 'into the throne room while the entrance is clear')
+        if castle_music.hold_with_pet(self):
+            return True
+        if not getattr(self, '_gate_sealed', False) and not (self._open() and self._span_dry()):
             # before the front is open: an attacker next to us (the west maze's minotaur, an early @) is fought
             # first -- v2 pushed boulders under a minotaur's blows (fsb-k3 s3) -- from a dropped scroll of scare
             # monster when we hold one and it ignores Elbereth; moat monsters are left alone
@@ -913,6 +936,8 @@ class FrontDoor:
     def _hold_square(self):
         if self.hold_i == 1:
             return HALL_HOLD
+        if getattr(self, '_gate_sealed', False):
+            return (7, 8)
         if getattr(self, '_chosen_hold', None) is not None:
             return self._chosen_hold
         if self._open() and self._span_dry():
@@ -1006,6 +1031,23 @@ class FrontDoor:
         agent.search(3)
         return True
 
+    def _choose_towers(self, pos):
+        """Enter the less exposed of the two hallways, and finish both towers before crossing the court again."""
+        hostiles = [to_map(m[1], m[2]) for m in self.agent.get_visible_monsters() if not nh.glyph_is_pet(int(m[4]))]
+
+        def cost(under):
+            path = self._path(pos, under, avoid_monsters=True)
+            if path is None:
+                return 10000
+            # Each nearby monster can strike while we walk the route. A monster in the doorway must be fought.
+            exposure = sum(max(abs(x - mx), abs(y - my)) <= 1 for x, y in path for mx, my in hostiles)
+            return len(path) + 3 * exposure + 6 * (under in hostiles)
+
+        north, south = cost(THRONE_N), cost(THRONE_S)
+        # From the central doorway x=32 the east tower at x=55 is two squares closer than the west at x=7.
+        self.tower_order = ('SE', 'SW', 'NE', 'NW') if south < north else ('NE', 'NW', 'SE', 'SW')
+        self._log(f'tower route {self.tower_order} (north {north}, south {south})')
+
     def _wand_step(self):
         pos = self._pos()
         chest_state = getattr(self, '_chest_state', None)
@@ -1025,12 +1067,15 @@ class FrontDoor:
             return self._hold_v3()
         if self._rest_inside():
             return True
-        if near and pos not in [TOWERS[t][3] for t in TOWER_ORDER]:
+        if near and pos not in [TOWERS[t][3] for t in TOWER_ORDER] and (
+                not getattr(self, '_gate_sealed', False) or self._hp_frac() < 0.55):
             return self._attack(self._pick_target(near))
-        if self.tower_i >= len(TOWER_ORDER):
+        if self.tower_order is None:
+            self._choose_towers(pos)
+        if self.tower_i >= len(self.tower_order):
             self._stop('no tower chest found')
             return False
-        name = TOWER_ORDER[self.tower_i]
+        name = self.tower_order[self.tower_i]
         row, door, inside, chest, room = TOWERS[name]
         if pos in room or pos == door:
             return self._tower_step(name)
@@ -1059,15 +1104,39 @@ class FrontDoor:
             return self._go(under, 'to the throne-room door')
         return self._walk_dir('n' if north else 's', f'through the throne-room door {tdoor}')
 
-    def _zap_door(self, d):
-        wand = self._usable('striking')
-        if wand is None or self.tries[('door_zap', d)] >= 3:
-            return False
-        self.tries[('door_zap', d)] += 1
-        self._set_state(f'zapping striking {d} at a locked door')
-        self.agent.zap(wand, d)
-        self._log(f'door zap {d}: {self.agent.message[:120]!r}')
-        return True
+    def _unlock_door(self, d, door):
+        agent = self.agent
+        bl = agent.blstats
+        exposed = any(max(abs(m[1] - bl.y), abs(m[2] - bl.x)) <= 8 and
+                      not nh.glyph_is_pet(int(m[4])) for m in agent.get_visible_monsters())
+        for name in ('opening', 'striking', 'digging'):
+            if not exposed and name == 'digging':
+                continue
+            wand = self._usable(name)
+            attempt = ('door_zap', door, name)
+            if wand is not None and self.tries[attempt] < 2:
+                self.tries[attempt] += 1
+                self._set_state(f'zapping {name} at the locked door {door}')
+                agent.zap(wand, d)
+                self._log(f'door zap {d}: {agent.message[:120]!r}')
+                return True
+        for name in ('skeleton key', 'lock pick', 'credit card'):
+            tool = next((i for i in self.dive.castle._items() if i.is_unambiguous() and i.object.name == name), None)
+            attempt = ('door_unlock', door, name)
+            if tool is None or self.tries[attempt] >= 3:
+                continue
+            self.tries[attempt] += 1
+            self._set_state(f'unlocking the door {door} with a {name}')
+            with agent.atom_operation():
+                agent.step(A.Command.APPLY)
+                agent.type_text(agent.inventory.items.get_letter(tool))
+                if 'direction' in agent.single_message:
+                    agent.direction(d)
+                if 'Unlock it?' in agent.single_message:
+                    agent.type_text('y')
+            self._log(f'door unlock {d}: {agent.message[:120]!r}')
+            return True
+        return False
 
     def _walk_dir(self, d, why):
         agent = self.agent
@@ -1084,7 +1153,7 @@ class FrontDoor:
         msg = agent.message
         if 'This door is locked' in msg:
             self.tries[('kick', nxt)] += 1
-            if self._zap_door(d):
+            if self._unlock_door(d, nxt):
                 return True
             if self.tries[('kick', nxt)] > 30:
                 self._stop(f'locked door at {nxt}')

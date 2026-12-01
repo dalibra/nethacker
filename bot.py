@@ -71,9 +71,6 @@ class Bot:
         return self._drivers[module_name]
 
     def reset(self, initial_observation):
-        self._artifact_loot = None
-        self._tower_route = None
-        self._astral_offering = None
         ident = None
         try:
             ident = roles.identity(initial_observation)
@@ -97,30 +94,6 @@ class Bot:
         self._driver.reset(initial_observation)
 
     def act(self, observation):
-        if int(observation['blstats'][23]) in (1, 2, 6):
-            from nhbot.artifact_loot import ArtifactLoot
-            import nle.nethack as nh
-            if getattr(self, '_artifact_loot', None) is None:
-                self._artifact_loot = ArtifactLoot()
-            key = self._artifact_loot.key(observation)
-            if key is not None:
-                return nh.ACTIONS.index(key)
-        if int(observation['blstats'][23]) == 6 or (int(observation['blstats'][23]) == 1 and int(observation['blstats'][24]) >= 9):
-            from nhbot.tower_route import TowerRoute
-            import nle.nethack as nh
-            if getattr(self, '_tower_route', None) is None:
-                self._tower_route = TowerRoute()
-            key = self._tower_route.key(observation)
-            if key is not None:
-                return nh.ACTIONS.index(key)
-        if int(observation['blstats'][12]) == -5 or getattr(self, '_astral_offering', None) is not None:
-            from nhbot.astral_finish import AstralOffering
-            import nle.nethack as nh
-            if getattr(self, '_astral_offering', None) is None:
-                self._astral_offering = AstralOffering()
-            key = self._astral_offering.key(observation)
-            if key is not None:
-                return nh.ACTIONS.index(key)
         if self._probe is not None:
             import nle.nethack as nh
             from nle.nethack import actions as A
