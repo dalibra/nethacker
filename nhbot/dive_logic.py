@@ -31,6 +31,7 @@ from .character import Character
 from .exceptions import AgentPanic
 from .glyph import C, G, MON, SS, Hunger
 from .level import Level
+from .quest_route import ValkyrieQuest
 from .item import Item, flatten_items
 from .strategy import Strategy
 
@@ -45,7 +46,8 @@ PORTAL = frozenset({SS.S_magic_portal})
 GEHENNOM = 1
 MAIN_LINE = (Level.DUNGEONS_OF_DOOM, GEHENNOM)
 
-PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance')
+PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance',
+                   "couldn't quite make out that last message")
 
 # XP gate: while XL < REQUIRED_XL[depth of the next level], the current level is explored
 # fully first (items + XP), within FULL_EXPLORE_TURNS. Dlvl 1-4 are always explored fully.
@@ -878,6 +880,7 @@ def _hold_loop(func):
 class DiveLogic:
     def __init__(self, agent):
         self.agent = agent
+        self.quest_route = ValkyrieQuest(self)
         self.portal_level = None       # (dnum, lnum) of the Quest portal level
         self.visited_quest = False
         self.quest_arrival = None      # (y, x) of the portal on the Quest home level
@@ -1342,6 +1345,7 @@ class DiveLogic:
             if jf_config.VALLEY_WALK:
                 self.walker.update()
 
+        self.quest_route.observe()
         msg = agent.message
         if level.dungeon_number == Level.DUNGEONS_OF_DOOM and any(m in msg for m in PORTAL_MESSAGES):
             if self.portal_level != key:
@@ -1742,6 +1746,9 @@ class DiveLogic:
         agent = self.agent
         level = agent.current_level()
         dnum = level.dungeon_number
+
+        if self.quest_route.plan() or agent.global_logic.quest_training.survey():
+            return
 
         # the Valley rests on its '<' (valley_step), one step from the castle
         if self.in_valley() and not self._valley_misplaced:
@@ -3540,7 +3547,9 @@ class DiveLogic:
     def dig_first(self):
         """Preempts fight2 while diving with a digging tool: finish the hole rather than walk to a fight."""
         agent = self.agent
-        if not DIG_FIRST or not self.diving:
+        if not DIG_FIRST or not self.diving or (
+                (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay())
+                and agent.blstats.hitpoints * 2 >= agent.blstats.max_hitpoints):
             yield False
         level = agent.current_level()
         if level.key() in self.undiggable or level.dungeon_number not in MAIN_LINE or \

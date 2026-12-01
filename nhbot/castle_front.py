@@ -184,6 +184,34 @@ class FrontDoor:
                 return it
         return None
 
+    def _bridge_bell(self):
+        if not jf_config.QUEST_KIT or self.tries['bridge_bell']:
+            return None
+        from .quest_kit import _bell
+        from .item import Item
+        for item in self.agent.inventory.items:
+            if item.status != Item.BLESSED or not _bell(item):
+                continue
+            if item.uses and ':' in item.uses and int(item.uses.split(':')[-1]) < 2:
+                continue
+            return item
+        return None
+
+    def _ring_bridge_bell(self, bell):
+        # A blessed Bell opens visible drawbridges within BOLT_LIM. The straight
+        # approach from the courtyard preserves our distance from the soldiers.
+        if self._pos()[0] < 0:
+            return self.dive.castle._approach((1, 8))
+        if self._pos() != HOLD:
+            return self._go(HOLD, 'within sight of the drawbridge for the Bell')
+        self.tries['bridge_bell'] += 1
+        with self.agent.atom_operation():
+            self.agent.step(A.Command.APPLY, iter(self.agent.inventory.items.get_letter(bell)))
+        self._log(f'used the blessed Bell from the courtyard: {self.agent.message!r}')
+        if 'drawbridge' in self.agent.message.lower() and 'down' in self.agent.message.lower():
+            self.opened = True
+        return True
+
     def _open(self):
         if self.opened:
             return True
@@ -226,7 +254,7 @@ class FrontDoor:
             return True
         if self._usable('opening') is not None and self.tries[('zap', 'opening')] < 4:
             return True
-        return castle_music.instrument(self) is not None
+        return castle_music.instrument(self) is not None or self._bridge_bell() is not None
 
     def active(self):
         """Cheap test: on the castle's west side with the lift plan given up (or none), a way to open the front."""
@@ -239,8 +267,8 @@ class FrontDoor:
             return False
         if self._pos()[0] >= 57 and self.phase != 'wand':
             return False   # east side: the back door is the castle logic's (the NE/SE towers are x 56-60)
-        return getattr(self, '_gate_sealed', False) or self._open() or self._opener() is not None or \
-            castle_music.instrument(self) is not None
+        return (getattr(self, '_gate_sealed', False) or self._open() or self._opener() is not None
+                or castle_music.instrument(self) is not None or self._bridge_bell() is not None)
 
     def strategy(self):
         """Keeps control for the whole front-door plan; the emergency layer (prayer, potions) and the minotaur guard
@@ -700,6 +728,9 @@ class FrontDoor:
                 instrument = castle_music.instrument(self)
                 if instrument is not None and (opener is None or opener.object.name != 'opening'):
                     return castle_music.open_bridge(self, instrument)
+                bell = self._bridge_bell()
+                if bell is not None and opener is None:
+                    return self._ring_bridge_bell(bell)
             if not self._span_dry():
                 if self._fill_step():
                     return True

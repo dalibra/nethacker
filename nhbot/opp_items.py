@@ -193,6 +193,8 @@ def _read_status(agent, rd):
     """'noncursed' / 'cursed' / None (unknown) for the scroll being read."""
     if rd is None:
         return None
+    if '#questxp' in rd['text'].lower():
+        return _buc(rd['text']) or 'cursed'
     st = state(agent)
     proven = st.proven.get(rd['letter'])
     if proven is not None and proven[1] == rd['glyph']:
@@ -282,7 +284,11 @@ def genocide_answer(agent, cls):
     cands = []
     why = ''
     if status == 'cursed':
-        cands, why = [HARMLESS], 'a cursed scroll: 4-6 newts'
+        from . import quest_wraith
+        if quest_wraith.reverse_genocide(agent):
+            cands, why = ['wraith'], 'quest training with drain resistance'
+        else:
+            cands, why = [HARMLESS], 'a cursed scroll: 4-6 newts'
     else:
         if _mino_near(agent) and 'minotaur' not in st.wiped:
             cands.append('minotaur')

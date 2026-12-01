@@ -405,6 +405,19 @@ class CastlePassage:
         is taken straight off again (6 turns to live)."""
         agent = self.agent
         letter = agent.inventory.items.get_letter(item)
+        if jf_config.QUEST_KIT:
+            from . import castle_cross
+            from .item import Item
+            previous = castle_cross.worn_amulet(self)
+            if previous is not None and castle_cross._mb(self).get(previous.glyphs[0]) == 'no':
+                if previous.status != Item.CURSED and not (previous.is_unambiguous() and
+                        previous.object.name in ('amulet of reflection', 'amulet of life saving')):
+                    self._remove_ring(previous)
+                    if castle_cross.worn_amulet(self) is None:
+                        self._log(f'removed the amulet that failed the breathing test before trying {item.text!r}')
+                    else:
+                        self._tested.add(item.glyphs[0])
+                        return
         self._tested.add(item.glyphs[0])
 
         def gen():
