@@ -31,6 +31,7 @@ from .character import Character
 from .exceptions import AgentPanic
 from .glyph import C, G, MON, SS, Hunger
 from .level import Level
+from .quest_route import ValkyrieQuest
 from .item import Item, flatten_items
 from .strategy import Strategy
 
@@ -45,7 +46,8 @@ PORTAL = frozenset({SS.S_magic_portal})
 GEHENNOM = 1
 MAIN_LINE = (Level.DUNGEONS_OF_DOOM, GEHENNOM)
 
-PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance')
+PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance',
+                   "couldn't quite make out that last message")
 
 # XP gate: while XL < REQUIRED_XL[depth of the next level], the current level is explored
 # fully first (items + XP), within FULL_EXPLORE_TURNS. Dlvl 1-4 are always explored fully.
@@ -878,6 +880,7 @@ def _hold_loop(func):
 class DiveLogic:
     def __init__(self, agent):
         self.agent = agent
+        self.quest_route = ValkyrieQuest(self)
         self.portal_level = None       # (dnum, lnum) of the Quest portal level
         self.visited_quest = False
         self.quest_arrival = None      # (y, x) of the portal on the Quest home level
@@ -1342,6 +1345,7 @@ class DiveLogic:
             if jf_config.VALLEY_WALK:
                 self.walker.update()
 
+        self.quest_route.observe()
         msg = agent.message
         if level.dungeon_number == Level.DUNGEONS_OF_DOOM and any(m in msg for m in PORTAL_MESSAGES):
             if self.portal_level != key:
@@ -1743,6 +1747,9 @@ class DiveLogic:
         level = agent.current_level()
         dnum = level.dungeon_number
 
+        if self.quest_route.plan() or agent.global_logic.quest_training.survey():
+            return
+
         # the Valley rests on its '<' (valley_step), one step from the castle
         if self.in_valley() and not self._valley_misplaced:
             self._task('valley')
@@ -2074,6 +2081,30 @@ class DiveLogic:
             max_wet = min(wet) if wet else None
         self._max_wet_cache = (turn, key, max_wet)
         return max_wet
+
+    def _shore_action(self, max_wet):
+        """Give temporary occupants time to clear a nearby, flood-free dig site."""
+        agent = self.agent
+        if not max_wet or not self.on_medusa_level() or self._in_own_pit() or agent.character.prop.blind:
+            return None
+        bl = agent.blstats
+        if bl.hitpoints < bl.max_hitpoints * 0.5 or not self._elbereth_possible():
+            return None
+        if getattr(self, '_shore_waits', 0) >= 16:
+            return None
+        level = agent.current_level()
+        occupied_floor = agent.monster_tracker.monster_mask & utils.isin(level.objects, PLAIN_FLOOR)
+        if not occupied_floor.any():
+            return None
+        live = agent.bfs()
+        cleared = agent.bfs(open_mask=occupied_floor)
+        # Compare this turn's routes with the exact same doors, pools and boulders
+        # after the occupants move. A separate island cannot trigger a wait here.
+        candidates = (live < 0) & (cleared > 0) & (cleared <= 6)
+        for pos in zip(*candidates.nonzero()):
+            if self._diggable_spot(*pos, max_wet=0):
+                return 'shore_wait', pos
+        return None
 
     def _near_hostiles(self, radius=2):
         agent = self.agent
@@ -3516,7 +3547,9 @@ class DiveLogic:
     def dig_first(self):
         """Preempts fight2 while diving with a digging tool: finish the hole rather than walk to a fight."""
         agent = self.agent
-        if not DIG_FIRST or not self.diving:
+        if not DIG_FIRST or not self.diving or (
+                (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay())
+                and agent.blstats.hitpoints * 2 >= agent.blstats.max_hitpoints):
             yield False
         level = agent.current_level()
         if level.key() in self.undiggable or level.dungeon_number not in MAIN_LINE or \
@@ -3613,6 +3646,10 @@ class DiveLogic:
             agent.log(f'DIVE Elbereth to scare {[m[3].mname for m in monsters[:3]]} before walking to a dig square')
             agent.engrave('Elbereth')
             return
+        if what == 'shore_wait':
+            self._shore_waits = getattr(self, '_shore_waits', 0) + 1
+            agent.log(f'DIVE dry floor behind moving monsters at {arg}: holding for a clear route')
+            what = 'wait'
         if what == 'wait':
             # DROWN_GUARD: monsters stand on the squares a flooded digger would crawl out to; on Elbereth they flee
             if not agent.character.prop.blind and (agent.inventory.engraving_below_me or '').lower() != 'elbereth' \
@@ -3824,6 +3861,9 @@ class DiveLogic:
         if tool is None:
             return None
         max_wet = self._dig_max_wet()
+        shore = self._shore_action(max_wet)
+        if shore is not None:
+            return shore
         up = self._medusa_reroll_stairs(max_wet)
         if up is not None:
             return ('reroll', up)
@@ -6265,6 +6305,10 @@ class DiveLogic:
                 return True
             # ... else take the square with the fewest wet neighbours
             wet = [self._wet_neighbours(*p) for p in floor if self._diggable_spot(*p, max_wet=8)]
+            shore = self._shore_action(min(wet)) if wet else None
+            if shore is not None:
+                self._escape_act(shore)
+                return True
             up = self._medusa_reroll_stairs(min(wet) if wet else None) if tool is not None else None
             if up is not None:
                 self._medusa_reroll(up)

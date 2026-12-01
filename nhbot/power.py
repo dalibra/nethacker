@@ -21,6 +21,7 @@ import re
 import nle.nethack as nh
 
 from . import jf_config, tele_route
+from . import quest_kit
 from . import objects as O
 from .item import Item, flatten_items
 
@@ -62,6 +63,9 @@ WISH_OBJECTS.update({tele_route.WISH_TC_RING: tele_route.TC_RING, tele_route.WIS
                      tele_route.WISH_CHARGING: tele_route.CHARGING_SCROLL})
 # ROUTE_GLOVES_FIX: only ever asked for with the flag on (tele_route.route_wish), so the entry is inert otherwise
 WISH_OBJECTS[tele_route.WISH_REMOVE_CURSE] = tele_route.REMOVE_CURSE
+WISH_OBJECTS.update({quest_kit.WISH_LEVEL: quest_kit.GAIN_LEVEL,
+                     quest_kit.WISH_SHIELD: O.from_name('shield of reflection'),
+                     quest_kit.WISH_HEALING: O.from_name('full healing', nh.POTION_CLASS)})
 
 
 def _prob(obj):

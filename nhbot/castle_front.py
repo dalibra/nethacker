@@ -26,7 +26,7 @@ import collections
 import nle.nethack as nh
 from nle.nethack import actions as A
 
-from . import jf_config
+from . import castle_music, jf_config
 from .castle_logic import to_bot, to_map, map_char
 from .glyph import G, SS
 from .level import Level
@@ -213,6 +213,18 @@ class FrontDoor:
 
     # ------------------------------------------------------------------ eligibility
 
+    def ready_before_lift_trials(self):
+        """A known way through the gate precedes quaffing unidentified potions on the Castle."""
+        c = self.dive.castle
+        if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
+                (self._pos()[0] >= 57 and self.phase != 'wand') or c._floating() or c._cold_source() is not None:
+            return False
+        if self._open():
+            return True
+        if self._usable('opening') is not None and self.tries[('zap', 'opening')] < 4:
+            return True
+        return castle_music.instrument(self) is not None
+
     def active(self):
         """Cheap test: on the castle's west side with the lift plan given up (or none), a way to open the front."""
         if not jf_config.FRONT_DOOR or self.done or not self.on_castle():
@@ -224,7 +236,7 @@ class FrontDoor:
             return False
         if self._pos()[0] >= 57 and self.phase != 'wand':
             return False   # east side: the back door is the castle logic's (the NE/SE towers are x 56-60)
-        return self._open() or self._opener() is not None
+        return self._open() or self._opener() is not None or castle_music.instrument(self) is not None
 
     def strategy(self):
         """Keeps control for the whole front-door plan; the emergency layer (prayer, potions) and the minotaur guard
@@ -478,6 +490,10 @@ class FrontDoor:
     def _attack(self, m):
         agent = self.agent
         _, y, x, mon, _ = m
+        if agent.inventory.items.main_hand is not None and agent.inventory.items.main_hand.is_unambiguous() and \
+                agent.inventory.items.main_hand.object.name in ('pick-axe', 'dwarvish mattock') and \
+                agent.wield_best_melee_weapon():
+            return True
         if jf_config.FRONT_V3 and self._engraved() and not self.dive._melee_ignores_elbereth(mon):
             # mon.c setmangry(): a blow at a monster that respects Elbereth, struck from an Elbereth square, costs 5
             # alignment ('You feel like a hypocrite.' -- prayers fail below 0) and deletes the engraving anyway:
@@ -588,6 +604,8 @@ class FrontDoor:
         self._set_state(f'walking {why} {p}')
         path = self._path(here, p)
         if not path:
+            if self._open() and self.dive.castle._smash_boulder(clear_pile=True):
+                return True
             self.tries[('unreachable', p)] += 1
             if jf_config.FRONT_V3 and self.tries[('unreachable', p)] in (1, 10):
                 rows = []
@@ -654,6 +672,11 @@ class FrontDoor:
                 if self._read_taming(near):
                     return True
                 return self._attack(self._pick_target(near))
+            if not self._open():
+                opener = self._opener()
+                instrument = castle_music.instrument(self)
+                if instrument is not None and (opener is None or opener.object.name != 'opening'):
+                    return castle_music.open_bridge(self, instrument)
             if not self._span_dry():
                 if self._fill_step():
                     return True
@@ -890,6 +913,12 @@ class FrontDoor:
     def _hold_square(self):
         if self.hold_i == 1:
             return HALL_HOLD
+        if getattr(self, '_chosen_hold', None) is not None:
+            return self._chosen_hold
+        if self._open() and self._span_dry():
+            self._chosen_hold = castle_music.hold_square(self)
+            if self._chosen_hold is not None:
+                return self._chosen_hold
         if self.tries[('unreachable', MOUTH)] > 20 or self._boulder(MOUTH):
             return HOLD
         return MOUTH
@@ -952,16 +981,6 @@ class FrontDoor:
 
     # ---- the wand: throne room -> hallway -> corner tower -> chest
 
-    def _wand_in_pack(self):
-        """The wand we took from the tower chest (any wand we didn't carry before the chest)."""
-        before = getattr(self, '_wands_before', None)
-        if before is None:
-            return None
-        for it in self.agent.inventory.items:
-            if it.is_wand() and self.agent.inventory.items.get_letter(it) not in before:
-                return it
-        return None
-
     def _update_resting(self, below):
         """Rest from below `below` of max HP until RESUME_HP (a blow at an Elbereth-respecting monster from the
         Elbereth square costs alignment: fights resume only once healed, the engraving wiped first)."""
@@ -989,9 +1008,13 @@ class FrontDoor:
 
     def _wand_step(self):
         pos = self._pos()
-        wand = self._wand_in_pack()
-        if wand is not None:
-            return self._test_wand(wand)
+        chest_state = getattr(self, '_chest_state', None)
+        if chest_state is not None and chest_state.kick_target is not None:
+            target = chest_state.kick_target
+            chest_state.kick_target = None
+            if max(abs(pos[0] - target[0]), abs(pos[1] - target[1])) == 1:
+                self.agent.kick(*to_bot(*target))
+                return True
         near = self._near()
         if near and self._read_taming(near):
             return True
@@ -1053,6 +1076,8 @@ class FrontDoor:
         nxt = (pos[0] + dx, pos[1] + dy)
         if self._monster_at(nxt):
             return self._attack_at(nxt)
+        if self._boulder(nxt) and self.dive.castle._smash_boulder(to_bot(*nxt), clear_pile=True):
+            return True
         self._set_state(f'walking {d} {why}')
         before = agent.blstats.time
         agent.direction(d)
@@ -1106,93 +1131,47 @@ class FrontDoor:
         return self._go(chest, f'toward the {name} chest square')
 
     def _chest_step(self):
-        """On the chest (a burned Elbereth and the cursed scroll of scare monster under us: a refuge): #force the
-        lock with the wielded blade (lock.c: oc_wldam * 2 % per turn, an artifact resists breaking), #loot, take
-        the wand out."""
+        """Use the same key, blade and wand handling as the wall-walking treasury route."""
+        from . import castle_treasury
         from .exceptions import AgentPanic
         agent = self.agent
-        inv = agent.inventory
         self._mile('chest')
-        if self.chest_fail > 12:
-            self._stop('could not get the wand out of the chest')
-            return False
-        if getattr(self, '_wands_before', None) is None:
-            self._wands_before = {inv.items.get_letter(i) for i in inv.items if i.is_wand()}
-        try:
-            below = inv.get_items_below_me() or inv.items_below_me or []
-        except AgentPanic as e:
+        if agent.hands_welded():
             self.chest_fail += 1
-            self._log(f'look failed: {e}')
-            return True
-        chest = next((i for i in below if i.is_container() or i.is_possible_container()), None)
-        if chest is not None and (agent.hands_welded() or 'free hand' in (agent.message or '')):
-            # a cursed (welded) weapon beside a shield: no #loot, no #force (fs5-k3 s7: a court caster's curse items;
-            # 150 'Without a free hand' asserts). The prayer fixes TROUBLE_UNUSEABLE_HANDS.
-            self.chest_fail += 1
+            if self.chest_fail >= 12:
+                self._stop('unable to free a hand at the tower chest')
+                return False
             if agent.is_safe_to_pray():
-                self._log('hands welded on the chest: praying')
                 agent.pray()
             else:
                 agent.search()
             return True
-        if chest is None:
-            self.chest_fail += 1
-            self._log(f'no chest below us: {[i.text for i in below]}')
-            if below or self.chest_fail >= 3:
-                # someone's loot on the corner square (fs3c-k3 s1): not the wand's tower
-                self.tower_i += 1
-                self.chest_fail = 0
-                return True
-            agent.search()
-            return True
+        state = getattr(self, '_chest_state', None)
+        if state is None:
+            state = self._chest_state = castle_treasury.TreasuryState(agent.blstats.time, agent.step_count)
+        pos = self._pos()
         try:
-            inv.check_container_content(chest)
-        except (AgentPanic, AssertionError) as e:
+            castle_treasury._inspect(self.dive.castle, state)
+        except (AssertionError, AgentPanic) as e:
             self.chest_fail += 1
-            self._log(f'chest check failed: {e}')
+            self._log(f'tower inspection failed: {e}')
+            if self.chest_fail >= 12:
+                self._stop('unable to inspect the tower chest')
+                return False
             return True
-        content = chest.content
-        if content is not None and content.locked:
-            self.tries['force'] += 1
-            if self.tries['force'] > 25:
-                self.chest_fail += 100
-                return True
-            self._set_state('forcing the chest lock')
-            with agent.atom_operation():
-                agent.step(A.Command.FORCE)
-                if 'force its lock?' in agent.message or 'force its lid?' in agent.message or '[ynq]' in agent.message:
-                    agent.type_text('y')
-            self._log(f'force: {agent.message[:160]!r}')
+        if state.acquired:
+            self._mile('wand', f'from the tower at {pos}')
+            castle_treasury._identify_acquired(self.dive.castle, state)
+            if state.identified:
+                self._mile('wish', 'wand of wishing identified')
+            self._stop(state.reason)
             return True
-        items = list(content.items) if content is not None else []
-        wands = [i for i in items if i.is_wand()]
-        self._log(f'chest content: {[i.text for i in items]}')
-        if not wands:
-            self.chest_fail += 1
-            return True
-        try:
-            inv.use_container(chest, [], wands[:1])
-        except (AgentPanic, AssertionError) as e:
-            self.chest_fail += 1
-            self._log(f'take-out failed: {e}')
-            return True
-        inv.items.update(force=True)
-        if self._wand_in_pack() is not None:
-            self._mile('wand', self._wand_in_pack().text)
-        return True
-
-    def _test_wand(self, wand):
-        """The tower chest's wand is the wand of wishing: engrave with it (zapnodir: the wish; WISH_TELEPORT_ROUTE
-        takes over from there)."""
-        from . import castle_power
-        self._mile('wand', wand.text)
-        if wand.is_unambiguous() or self.tries['wand_test'] >= 2:
-            self._stop(f'wand in hand: {wand.text!r}')
+        if state.done:
+            self._stop(state.reason)
             return False
-        self.tries['wand_test'] += 1
-        self._set_state(f'engrave-testing the chest wand {wand.text!r}')
-        castle_power._engrave_test(self.dive.castle, wand)
-        self._mile('wish', f'{self.agent.message[:120]!r}')
+        if pos in state.visited:
+            self.tower_i += 1
+            self.chest_fail = 0
         return True
 
 
