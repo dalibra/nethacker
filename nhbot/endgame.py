@@ -121,7 +121,10 @@ class Endgame:
                 self.portal_search[level] = PortalSearch(depth, obs["glyphs"].shape)
             self.portal_search[level].visit(pos, int(b[nh.NLE_BL_TIME]), msg)
         if level[0] == 1:
-            if "you feel a strange vibration" in msg:
+            if (
+                "you feel a strange vibration" in msg
+                or "there is a vibrating square here" in msg
+            ):
                 self.squares[level] = pos
             if "an unsettling shrill sound" in msg:
                 self.bell_when = (loc, int(b[nh.NLE_BL_TIME]))
@@ -200,7 +203,11 @@ class Endgame:
                     for p in altars
                     if self.altar_align.get((level, p)) == desired and p != pos
                 ]
-                targets += sorted(
+                if targets:
+                    known = walk(targets)
+                    if known:
+                        return known
+                targets = sorted(
                     p
                     for p in altars
                     if p != pos
@@ -323,6 +330,7 @@ class Endgame:
             if v == "up" and level == (0, 1) and "still climb?" in msg:
                 send(ord("y"))
             if position(current())[0] == level:
+                self.pending_stair = None
                 self.failed[loc, intent] = turn + 3
             return
         if v == "look":

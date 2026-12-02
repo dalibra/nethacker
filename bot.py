@@ -71,6 +71,8 @@ class Bot:
         return self._drivers[module_name]
 
     def reset(self, initial_observation):
+        self._valley_orb = None
+        self._gehennom_journey = None
         self._ascent_route = None
         self._artifact_loot = None
         self._tower_route = None
@@ -98,20 +100,28 @@ class Bot:
         self._driver.reset(initial_observation)
 
     def act(self, observation):
-        from nhbot import jf_config
-        if self._driver is not None and self._probe is None and (self._probe_ident or '').startswith('val') and not jf_config.QUEST_KIT:
-            message = bytes(observation['message']).lower()
-            if b'for what do you wish' in message or b'you may wish for an object' in message:
-                jf_config.QUEST_KIT = jf_config.QUEST_ARMOR = True
-                jf_config.VALLEY_LOTTERY = False
-            else:
-                return self._driver.act(observation)
+        if tuple(map(int, observation['blstats'][23:25])) == (1, 1):
+            from nhbot.valley_orb import ValleyOrb
+            import nle.nethack as nh
+            if getattr(self, '_valley_orb', None) is None:
+                self._valley_orb = ValleyOrb()
+            key = self._valley_orb.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
         if int(observation['blstats'][23]) in (1, 2, 6):
             from nhbot.artifact_loot import ArtifactLoot
             import nle.nethack as nh
             if getattr(self, '_artifact_loot', None) is None:
                 self._artifact_loot = ArtifactLoot()
             key = self._artifact_loot.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        if (int(observation['blstats'][23]) == 1 and b'Orb of Fate' in observation['inv_strs'].tobytes()) or getattr(getattr(self, '_gehennom_journey', None), 'sick_escape', False):
+            from nhbot.gehennom_journey import GehennomJourney
+            import nle.nethack as nh
+            if getattr(self, '_gehennom_journey', None) is None:
+                self._gehennom_journey = GehennomJourney()
+            key = self._gehennom_journey.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
         if int(observation['blstats'][23]) == 6 or (int(observation['blstats'][23]) == 1 and int(observation['blstats'][24]) >= 9):
@@ -127,14 +137,14 @@ class Bot:
             import nle.nethack as nh
             if getattr(self, '_astral_offering', None) is None:
                 self._astral_offering = AstralOffering()
-            key = self._astral_offering.key(observation)
+            key = self._astral_offering.key(observation, getattr(self, '_ascent_route', None))
             if key is not None:
                 return nh.ACTIONS.index(key)
-        if b'amulet of yendor' in observation['inv_strs'].tobytes().lower():
+        if getattr(self, '_ascent_route', None) is not None or b'amulet of yendor' in observation['inv_strs'].tobytes().lower():
             from nhbot.ascent_route import AscentRoute
             import nle.nethack as nh
             if getattr(self, '_ascent_route', None) is None:
-                self._ascent_route = AscentRoute()
+                self._ascent_route = AscentRoute(getattr(getattr(self._driver, '_agent', None), 'levels', None))
             key = self._ascent_route.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)

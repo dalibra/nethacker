@@ -22,7 +22,12 @@ import re
 # Restoring it only for kni (not rog, which already measured worse with it) is a revert to that last confirmed
 # Knight configuration, not a new untested change.
 OVERRIDES: dict[str, dict[str, object]] = {
-    'val': {'jf_config.QUEST_KIT': False, 'jf_config.QUEST_ARMOR': False, 'jf_config.VALLEY_LOTTERY': True},
+    'val': {
+        'jf_config.QUEST_KIT': True, 'jf_config.QUEST_ARMOR': True, 'jf_config.VALLEY_LOTTERY': False,
+        'jf_config.QUEST_EXPECTED_LEVEL': 11, 'jf_config.QUEST_WRAITH_PREP': 'blade',
+        'jf_config.QUEST_LAST_TRAVEL': 'opening and death', 'jf_config.QUEST_TRAVEL_WISH': '',
+        'jf_config.QUEST_FOOD_XL': 99,
+    },
     'kni': {'jf_config.ALIGN_PRAYER': True, 'jf_config.LONE_WEAK_THREAT': True, 'jf_config.FEYE_GUARD': True,
             'jf_config.SHOP_SAFETY': True, 'jf_config.RING_MODULE': False, 'dive_logic.DIVE_XL': 8,
             'dive_logic.MEDUSA_HOP': False},

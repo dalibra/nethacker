@@ -50,6 +50,10 @@ class ValkyrieQuest:
         self.next_loot_log = 0
         self.next_orb = 0
         self.blocked_return = None
+        self.entered_turn = 0
+        self.first_duel = None
+        self.last_contact = 0
+        self.duel_attacks = 0
 
     def observe(self):
         a = self.agent
@@ -63,6 +67,7 @@ class ValkyrieQuest:
         if key[0] == Level.DUNGEONS_OF_DOOM and a.blstats.experience_level >= 14:
             self.checked_main_depths.add(int(key[1]))
         if self.previous != key:
+            self.entered_turn = time
             if key == (Level.QUEST, 1) and (self.previous is None or self.previous[0] != Level.QUEST):
                 self.home_portal = pos
                 if self.previous is not None and self.previous[0] == Level.DUNGEONS_OF_DOOM:
@@ -95,11 +100,21 @@ class ValkyrieQuest:
             seen = np.argwhere(a.glyphs == MON.from_name("Lord Surtur"))
             if seen.size:
                 self.surtur_pos = (key, tuple(seen[0]))
+                self.last_contact = time
                 self.goal_level = key
             if self.surtur_pos and self.surtur_pos[0] == key:
                 text = " ".join([a.message, *a.popup]).lower()
                 if any(s in text for s in ("you kill lord surtur", "lord surtur dies", "screams in agony")):
                     self.surtur_died_here = self.surtur_pos
+
+    def duel_message(self, message):
+        if self.surtur_pos is None or self.surtur_died_here:
+            return
+        text = message.lower()
+        if any(phrase in text for phrase in ('you kill lord surtur', 'lord surtur dies', 'lord surtur is killed',
+                                            'as lord surtur dies', 'lord surtur screams in agony')):
+            self.surtur_died_here = self.surtur_pos
+            self.agent.log(f'QUEST witnessed the death of Lord Surtur at {self.surtur_pos}')
 
     def wants_portal(self):
         a = self.agent
@@ -265,7 +280,7 @@ class ValkyrieQuest:
             if wand is not None:
                 return wand, direction
         # Striking does not bounce. A Valkyrie resists a returning cold ray naturally.
-        for name, safe in (('cold', True), ('magic missile', death_safe), ('striking', True)):
+        for name, safe in (('cold', True), ('lightning', reflect), ('magic missile', death_safe), ('striking', True)):
             if safe:
                 wand = guard._wand((name,))[0]
                 if wand is not None:
@@ -276,6 +291,10 @@ class ValkyrieQuest:
         a = self.agent
         if a.current_level().dungeon_number != Level.QUEST or a.character.role != Character.VALKYRIE or a.character.prop.hallu:
             return None
+        from .quest_stronghold import take_stair_guard
+        step = take_stair_guard(self)
+        if step is not None:
+            return 'guard', step
         seen = np.argwhere(a.glyphs == MON.from_name('Lord Surtur'))
         if not len(seen):
             return None
@@ -303,6 +322,20 @@ class ValkyrieQuest:
         yield True
         for _ in range(32):
             kind, target = act
+            if kind == 'guard':
+                if getattr(self, 'stair_log', 0) <= a.blstats.time:
+                    self.stair_log = a.blstats.time + 50
+                    a.log(f'QUEST moving to the upstairs to deny Lord Surtur healing from {a.blstats.y, a.blstats.x}')
+                a.move(*target)
+                return
+            if self.first_duel is None:
+                self.first_duel = a.blstats.time
+            if kind in ('zap', 'hit'):
+                seen = np.argwhere(a.glyphs == MON.from_name('Lord Surtur'))
+                if seen.size:
+                    self.surtur_pos = (a.current_level().key(), tuple(map(int, seen[0])))
+                    self.last_contact = a.blstats.time
+                    self.duel_attacks += 1
             if kind == 'zap':
                 wand, direction = target
                 a.log(f'QUEST zap {wand.text} at Lord Surtur')
@@ -315,6 +348,8 @@ class ValkyrieQuest:
             else:
                 a.log('QUEST attacking adjacent Lord Surtur')
                 a.melee_attack(*target)
+            if self.duel_attacks < 4 or self.duel_attacks % 35 == 0:
+                a.log(f'QUEST duel response {a.message!r}')
             act = self._surtur_action()
             if act is None:
                 return
@@ -325,6 +360,12 @@ class ValkyrieQuest:
         pos = (a.blstats.y, a.blstats.x)
         take = [i for i in a.inventory.items_below_me if quest_loot(i)]
         if take:
+            if self.dive.castle.levitating() and level.objects[pos] not in (SS.S_lava, SS.S_water, SS.S_pool):
+                ring = next((it for it in a.inventory.items if it.equipped and it.is_unambiguous() and
+                             it.object.name == 'levitation' and it.status != it.CURSED), None)
+                if ring is not None:
+                    self.dive.castle._remove_ring(ring)
+                    return True
             a.inventory.pickup(take)
             return True
         key = level.key()
@@ -352,6 +393,10 @@ class ValkyrieQuest:
                 return True
         if self.goal_level != key:
             return False
+        if death is None and self.first_duel is not None:
+            from . import quest_stronghold
+            if quest_stronghold.pursue_retreat(self, dis):
+                return True
         # A beam can kill the nemesis after he moves or picks up the Orb. Search nearby piles first.
         piles = (a.last_observation["specials"] & nh.MG_OBJPILE) != 0
         self.visited_piles[key, pos] = a.blstats.time
@@ -398,7 +443,7 @@ class ValkyrieQuest:
         if through[target] <= 0:
             return False
         y, x = a.blstats.y, a.blstats.x
-        for ny, nx in a.path(y, x, *target, dis=through):
+        for ny, nx in a.path(y, x, *target, dis=through)[1:]:
             if dis[ny, nx] >= 0:
                 a.move(ny, nx)
             elif safe[ny, nx] and not a.monster_tracker.monster_mask[ny, nx]:
@@ -478,9 +523,6 @@ class ValkyrieQuest:
         return False
 
     def plan(self):
-        from . import jf_config
-        if not jf_config.QUEST_KIT:
-            return False
         a = self.agent
         level = a.current_level()
         key = level.key()
@@ -526,5 +568,7 @@ class ValkyrieQuest:
             self.dive._task("retrieve quest treasures")
         else:
             self.dive._task("reach Lord Surtur")
-            self._stairs(">")
+            from . import quest_stronghold
+            if not quest_stronghold.advance(self):
+                self._stairs(">")
         return True

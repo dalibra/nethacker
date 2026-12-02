@@ -229,6 +229,11 @@ def _one(agent):
             agent.search()
             return
     if not visible and not fresh:
+        from . import jf_config
+        if jf_config.QUEST_WRAITH_PREP and (level.dungeon_number != Level.DUNGEONS_OF_DOOM
+                or not any('excalibur' in (it.text or '').lower() for it in agent.inventory.items)):
+            yield False
+            return
         if bl.experience_level < 6 or bl.hitpoints < 40 or bl.hitpoints * 3 < bl.max_hitpoints * 2:
             yield False
             return
@@ -239,7 +244,7 @@ def _one(agent):
             if bl.hunger_state >= Hunger.HUNGRY:
                 yield from _prepare_meal(agent).strategy()
                 return
-            if not active and not threats:
+            if not active and not threats and (not jf_config.QUEST_WRAITH_PREP or reverse_genocide(agent)):
                 target=_alcove(agent)
                 if target is not None:
                     yield True

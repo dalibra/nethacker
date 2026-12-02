@@ -1,8 +1,9 @@
 """Fixed room layouts published by NetHack, matched to a staircase or portal seen in play.
 
-NetHack 3.6.7 dat/tower.des and dat/yendor.des. Copyright (c) 1989 by Jean-Christophe
-Collet and Izchak Miller. Distributed under the NetHack General Public License in
-NETHACK_LICENSE included beside this module.
+Source maps are NetHack 3.6.7 dat/tower.des, dat/yendor.des, dat/gehennom.des and
+dat/endgame.des. Copyright (c) 1989 by Jean-Christophe Collet, (c) 1992 by
+M. Stephenson and Izchak Miller, and (c) 1992,1993 by Izchak Miller, David Cohrs
+and Timo Hakulinen. The accompanying NETHACK_LICENSE covers these layouts.
 """
 
 LAYOUT = {

@@ -245,8 +245,10 @@ class FrontDoor:
     def ready_before_lift_trials(self):
         """A known way through the gate precedes quaffing unidentified potions on the Castle."""
         c = self.dive.castle
+        need_treasury = {'bell', 'orb'} <= self.dive.quest_route.carry
         if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
-                (self._pos()[0] >= 57 and self.phase != 'wand') or c._floating() or c._cold_source() is not None:
+                (self._pos()[0] >= 57 and self.phase != 'wand') or \
+                (not need_treasury and (c._floating() or c._cold_source() is not None)):
             return False
         if getattr(self, '_gate_sealed', False):
             return True
@@ -677,7 +679,8 @@ class FrontDoor:
     # ------------------------------------------------------------------ FRONT_V3 (front-strong lane)
 
     def _returning_for_valley(self):
-        return ('wand' in self.logged and {'bell', 'orb'} <= self.dive.quest_route.carry
+        return (('wand' in self.logged or getattr(self.agent, '_quest_castle_stocked', False))
+                and {'bell', 'orb'} <= self.dive.quest_route.carry
                 and not getattr(self, '_valley_unreachable', False))
 
     def _valley_step(self):
@@ -687,6 +690,11 @@ class FrontDoor:
         self._mile('return', 'carrying the Bell and Orb to the Valley')
         if self._held() and self._held_escape():
             return True
+        if x >= 27 and (y <= 3 or y >= 13):
+            row = 3 if y <= 3 else 13
+            if pos != (32, row):
+                return self._go((32, row), 'from the chest tower to the throne-room door')
+            return self._walk_dir('s' if row == 3 else 'n', 'back into the throne room')
         if x < 0:
             # The west-side maze is diggable. First gain the courtyard's latitude
             # on this side of its moat, then pass straight east on dry ground.
@@ -751,6 +759,13 @@ class FrontDoor:
         if y != 8:
             return self._go((40, 8), 'to the nearest eastern trap door')
         if x in (40, 44, 48, 52, 55) and self._sym(pos) == SS.S_trap_door:
+            if self.dive.levitating():
+                from . import power_route
+                lev_ring = next((i for i in power_route.worn_rings(agent) if i.is_unambiguous()
+                                 and i.object == power_route.LEV_RING), None)
+                if lev_ring is not None and not power_route.known_cursed(lev_ring):
+                    power_route._remove(agent, lev_ring)
+                    return True
             self._set_state('taking a Castle trap door to the Valley')
             agent.move('>')
             return True

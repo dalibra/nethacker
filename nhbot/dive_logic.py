@@ -1747,7 +1747,9 @@ class DiveLogic:
         level = agent.current_level()
         dnum = level.dungeon_number
 
-        if self.quest_route.plan() or agent.global_logic.quest_training.survey():
+        from . import quest_camp, quest_supplies, quest_fountain
+        if (self.quest_route.plan() or quest_fountain.survey(self) or quest_camp.plan(self)
+                or agent.global_logic.quest_training.survey() or quest_supplies.survey(self)):
             return
 
         # the Valley rests on its '<' (valley_step), one step from the castle
@@ -3257,14 +3259,14 @@ class DiveLogic:
                 candidate = item
         return candidate
 
-    def _prep_fountain_target(self):
+    def _prep_fountain_target(self, training=False):
         """PREP_EXCAL_DIVE: the nearest reachable fountain within PREP_EXCAL_DIST steps on a Dungeons of Doom level
         while a dip is safe (HP >= 70%, not Weak, no hostile within PREP_EXCAL_CALM squares, no released water demon
         about, not levitating), or None."""
         agent = self.agent
         bl = agent.blstats
         level = agent.current_level()
-        if not jf_config.PREP_EXCAL_DIVE or not self.diving or self.rescue:
+        if not (jf_config.PREP_EXCAL_DIVE or training) or not self.diving or self.rescue:
             return None
         if level.dungeon_number != Level.DUNGEONS_OF_DOOM or agent.character.alignment != Character.LAWFUL:
             return None
@@ -3276,7 +3278,8 @@ class DiveLogic:
         if not fountains.any() or self.excalibur_candidate() is None:
             return None
         dis = agent.bfs()
-        mask = fountains & (dis != -1) & (dis <= jf_config.PREP_EXCAL_DIST)
+        radius = 55 if training else jf_config.PREP_EXCAL_DIST
+        mask = fountains & (dis != -1) & (dis <= radius)
         if not mask.any():
             return None
         for m in agent.get_visible_monsters():
@@ -3286,7 +3289,7 @@ class DiveLogic:
         i = int(np.argmin(dis[ys, xs]))
         return int(ys[i]), int(xs[i])
 
-    def prep_fountain_dip(self):
+    def prep_fountain_dip(self, training=False):
         """PREP_EXCAL_DIVE (prep lane): the dig-dive dips for Excalibur at the fountains it passes. The grind dips only
         on its own levels and NO_DIP_WITH_TOOL stops every dip once a pick is carried, so cand-g made Excalibur in 22 of
         270 fresh games. That rule's reason is a dip's silent curse (fountain.c rnd(30) == 16) welding the WIELDED
@@ -3294,7 +3297,7 @@ class DiveLogic:
         sword stays in the pack -- and the starting sword's BUC is known, so the curse shows and get_best_melee_weapon
         never wields it. Each dip: Excalibur 1/6 (lawful, XL >= 5), dry fountain 1/3 -> ~3/8 per fountain; a water
         demon 1/30 (DEMON_FIX's vigil; a wish (20 - depth)% of the time). Returns True when it acted."""
-        target = self._prep_fountain_target()
+        target = self._prep_fountain_target(training=training)
         if target is None:
             return False
         agent = self.agent
@@ -3512,10 +3515,11 @@ class DiveLogic:
         agent.search(20)
 
     def digging_wand(self):
+        from .gehennom_journey import reserve_early_charge
         for item in flatten_items(self.agent.inventory.items):
             if item.is_wand() and item.is_unambiguous() and \
                     item.object == O.from_name('digging', nh.WAND_CLASS) and \
-                    not self.agent.inventory.is_known_empty(item):
+                    not self.agent.inventory.is_known_empty(item) and not reserve_early_charge(self.agent, item):
                 return item
         return None
 
@@ -3547,8 +3551,10 @@ class DiveLogic:
     def dig_first(self):
         """Preempts fight2 while diving with a digging tool: finish the hole rather than walk to a fight."""
         agent = self.agent
+        from . import quest_camp, quest_supplies, quest_fountain
         if not DIG_FIRST or not self.diving or (
-                (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay())
+                (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay()
+                 or quest_camp.holds_descent(agent) or quest_fountain.needed(self) or quest_supplies.needed(self))
                 and agent.blstats.hitpoints * 2 >= agent.blstats.max_hitpoints):
             yield False
         level = agent.current_level()
@@ -3988,10 +3994,11 @@ class DiveLogic:
     def _dig_wand(self):
         """A known wand of digging not known to be empty, top-level only (a wand inside a bag has no letter to zap
         it by)."""
+        from .gehennom_journey import reserve_early_charge
         agent = self.agent
         return next((i for i in agent.inventory.items if i.is_wand() and i.is_unambiguous() and
                      i.object == O.from_name('digging', nh.WAND_CLASS) and
-                     not agent.inventory.is_known_empty(i)), None)
+                     not agent.inventory.is_known_empty(i) and not reserve_early_charge(agent, i)), None)
 
     def _wand_zone(self):
         """WAND_RESERVE: Medusa's level or a Dungeons-of-Doom level below it -- where the kept wand is spent."""
@@ -4723,7 +4730,8 @@ class DiveLogic:
     def _medusa_cycle_action(self):
         """MEDUSA_HOLE_CYCLE (see there): ('cycle_up', '<') on her level, ('plunge', hole) / ('hole_walk', square) /
         ('cycle_rest', None) on the level above once we have climbed off hers, else None."""
-        if not (MEDUSA_HOLE_CYCLE and DIG_ESCAPE and self.diving) or self.medusa_level is None or self.levitating():
+        carrying_quest = {'bell', 'orb'} <= self.quest_route.carry
+        if not ((MEDUSA_HOLE_CYCLE or carrying_quest) and DIG_ESCAPE and self.diving) or self.medusa_level is None or self.levitating():
             return None
         agent = self.agent
         bl = agent.blstats
@@ -6200,6 +6208,8 @@ class DiveLogic:
             return False
         # a hole next to water or lava fills with it (dig.c fillholetyp: n moat squares around fill it
         # with probability n/(n+1)); only islands with no dry square (Medusa variants) accept the risk
+        if self.on_medusa_level() and {'bell', 'orb'} <= self.quest_route.carry and not self.levitating():
+            max_wet = 0
         return self._wet_neighbours(py, px) <= max_wet
 
     def _shop_dig_ok(self, py, px):

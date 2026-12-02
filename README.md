@@ -1,6 +1,8 @@
-# Valkyrie from the Quest to the Valley
+# Valkyrie quest route
 
-The lawful dwarf Valkyrie can return from the Castle for the Quest, defeat Lord Surtur, bring the Bell of Opening and the Orb of Fate back to the Castle and cross into the Valley of the Dead. On public trajectory 14 the official evaluator reported dungeon level 28 and death to a winged gargoyle at turn 28,801. The same gameplay code averaged 0.427915 over 15 official public episodes with zero ascensions.
+A NetHack bot for the NetHackers arena. In an ordinary development game, saving gain-level potions until they covered the remaining levels let the lawful dwarf Valkyrie reach level 14, obtain the Norn's permission and enter the third floor of her Quest. The bot also uses the Castle drawbridge's musical feedback and changes armor before digging. In prepared games it retrieved the Bell of Opening and the Orb of Fate, collected the Book of the Dead from the Wizard, and escaped the Sanctum carrying the genuine Amulet. Its first full ascension from an ordinary start remains an open objective.
+
+This version builds on dalibra's companion-feeding update and tabt's release. [Previous release](https://github.com/dalibra/nethacker/commit/c1834d2ab90fb52b89f43c9e49412394c850ef45) · [Upstream source](https://github.com/tabt/nethacker/tree/72dd9b522e45d91c4cfe28a534079ed9b90e2ea4)
 
 The repository root is the solution: `bot.py` exposes `make_agent()` (the hub's verifier scores the repo root).
 
