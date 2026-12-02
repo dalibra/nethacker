@@ -21,6 +21,7 @@ import re
 import nle.nethack as nh
 
 from . import jf_config, tele_route
+from . import quest_kit
 from . import objects as O
 from .item import Item, flatten_items
 
@@ -57,11 +58,17 @@ WISH_LS = 'blessed amulet of life saving'
 WISH_SPEED = 'blessed greased +2 speed boots'
 # wishes whose object has a random appearance (gray dragon scale mail is known on sight)
 WISH_OBJECTS = {WISH_LEV_RING: LEV_RING, WISH_LS: LS_AMULET, WISH_SPEED: SPEED_BOOTS}
+WISH_OBJECTS.update({quest_kit.WISH_CLOAK: O.from_name('cloak of magic resistance'),
+                     quest_kit.WISH_RETURN: tele_route.TELE_SCROLL,
+                     quest_kit.WISH_PROVISIONS: O.from_name('horn of plenty')})
 # WISH_TELEPORT_ROUTE (tele_route.py): a ring of teleport control and cursed scrolls of teleportation
 WISH_OBJECTS.update({tele_route.WISH_TC_RING: tele_route.TC_RING, tele_route.WISH_TELE_SCROLLS: tele_route.TELE_SCROLL,
                      tele_route.WISH_CHARGING: tele_route.CHARGING_SCROLL})
 # ROUTE_GLOVES_FIX: only ever asked for with the flag on (tele_route.route_wish), so the entry is inert otherwise
 WISH_OBJECTS[tele_route.WISH_REMOVE_CURSE] = tele_route.REMOVE_CURSE
+WISH_OBJECTS.update({quest_kit.WISH_LEVEL: quest_kit.GAIN_LEVEL,
+                     quest_kit.WISH_SHIELD: O.from_name('shield of reflection'),
+                     quest_kit.WISH_HEALING: O.from_name('full healing', nh.POTION_CLASS)})
 
 
 def _prob(obj):
@@ -256,6 +263,10 @@ _WISH_GOT = re.compile(r'(?:^|\s)([a-zA-Z]) - ((?:an?|\d+) [^.]+?)\.(?=\s|$)')
 def note_wish(agent, text):
     """WISH_LEARN: the wish prompt was answered with `text` (agent.update); learn_wished names the result."""
     tele_route.note_asked(agent, text)
+    if text == quest_kit.WISH_RETURN:
+        agent._quest_return_wished = True
+    elif text == '3 cursed scrolls of genocide named #questxp':
+        agent._quest_xp_scroll_wished = True
     if jf_config.WISH_LEARN:
         agent._wish_pending = (WISH_OBJECTS.get(text), text, agent.step_count)
 

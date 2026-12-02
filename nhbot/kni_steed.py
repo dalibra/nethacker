@@ -46,6 +46,9 @@ from .glyph import G, MON
 from .strategy import Strategy
 
 HORSES = {'pony': 5, 'horse': 4, 'warhorse': 4}     # dog_nutrition size multiplier (MZ_MEDIUM / MZ_LARGE)
+DOGS_AND_CATS = {'kitten', 'housecat', 'large cat', 'little dog', 'dog', 'large dog'}
+PET_RATIONS = {'food ration', 'cram ration', 'C-ration', 'K-ration',
+               'tripe ration', 'meatball', 'egg', 'clove of garlic'}
 VEGGIES = ('carrot', 'apple')                       # DOGFOOD for a herbivore: always caught
 # small plain food a starving herbivore eats (dogfood default branch / banana / garlic; never meat, eggs,
 # tins). Rations stay ours: they are the Knight's insurance after a failed prayer (the step-away covers it).
@@ -105,7 +108,7 @@ class SteedKeeper:
     def active(self):
         ch = self.agent.character
         # cmd.c getdir (l.5095): a stunned (or confused) hero throws / steps in a random direction
-        return ch.role == Character.KNIGHT and not ch.prop.hallu and not ch.prop.blind and \
+        return ch.role in (Character.KNIGHT, Character.VALKYRIE) and not ch.prop.hallu and not ch.prop.blind and \
             not ch.prop.confusion and not ch.prop.stun
 
     # ---- per-step observation (GlobalLogic.update); never raises
@@ -118,6 +121,9 @@ class SteedKeeper:
 
     def _update(self):
         agent = self.agent
+        if agent.character.role == Character.VALKYRIE:
+            self._observe_hungry_companion()
+            return
         if agent.character.role != Character.KNIGHT:
             return
         if self._last_step == agent.step_count:
@@ -149,6 +155,26 @@ class SteedKeeper:
                 if name in HORSES:
                     pets.append((int(y), int(x), name))
         self._pets = pets
+
+    def _observe_hungry_companion(self):
+        """The explicit hunger message identifies a pet that can now attack its owner."""
+        agent = self.agent
+        if self._last_step == agent.step_count:
+            return
+        self._last_step = agent.step_count
+        self._pets = []
+        if agent.blstats.time > agent._pet_starving_until:
+            self.starving_since = None
+            return
+        if self.starving_since is None:
+            self.starving_since = agent.blstats.time
+            self.urgent_throws = self.step_aways = 0
+        if not self.active():
+            return
+        for y, x in zip(*utils.isin(agent.glyphs, G.PETS).nonzero()):
+            name = MON.permonst(agent.glyphs[y, x]).mname
+            if name in DOGS_AND_CATS:
+                self._pets.append((int(y), int(x), name))
 
     # ---- decision
 
@@ -195,6 +221,12 @@ class SteedKeeper:
         items = [i for i in self.agent.inventory.items
                  if i.category == nh.FOOD_CLASS and not i.is_corpse() and len(i.objs) == 1 and
                  getattr(i, 'shop_status', 0) != 2]
+        if self.agent.character.role == Character.VALKYRIE:
+            if self.urgent_throws:
+                return None
+            candidates = [i for i in items if i.objs[0].name in PET_RATIONS | STARVING_FOOD
+                          or i.objs[0].name in VEGGIES]
+            return min(candidates, key=lambda i: i.objs[0].nutrition, default=None)
         for name in VEGGIES:
             for item in items:
                 if item.objs[0].name == name:
@@ -268,7 +300,7 @@ class SteedKeeper:
                 self.urgent_throws += 1
             direction = agent.calc_direction(agent.blstats.y, agent.blstats.x,
                                              agent.blstats.y + dy, agent.blstats.x + dx)
-            agent.log(f'KNI steed: throwing {item.objs[0].name} {direction} '
+            agent.log(f'PET feeding: throwing {item.objs[0].name} {direction} '
                       f'(hungry_at {self.hungry_at}, starving {self.starving_since})')
             agent.fire(item, direction)
         else:

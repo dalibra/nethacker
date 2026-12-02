@@ -58,8 +58,6 @@ class Agent:
         self._last_pet_seen = 0
         self._last_pet_where = None    # (level key, turn, [(y, x), ...]) where the pet was last on screen
         self._pet_starving_until = -1  # PET_HUNGER_FIX: turn until which corpses on the floor are left to the pet
-        self._pet_ration_turn = -2
-        self._pet_ration_species = None
         self._corpse_debug_pos = None
         self._faint_msg_turn = None    # FAINT_MEASURE_FIX: turn of the screen that first showed a faint
         self._paralysis_end_turn = -10 ** 9   # STARVE_UNMEASURED_GAP: turn of the last 'You can move again'
@@ -470,6 +468,10 @@ class Agent:
     def update(self, observation, additional_action_iterator=None):
         self._observation = observation
         done = self.update_message_and_popup(observation)
+        self.global_logic.endgame.observe(observation, self.single_message)
+        if jf_config.QUEST_POISON and hasattr(self, 'blstats'):
+            from .quest_food import note_message
+            note_message(self, self.single_message or '')
         # TC_ROUTE (power_route.py): TC prompts, the tengu intrinsic and read effects are learned before the prompt
         # handling below answers them
         power_route.note_message(self)
@@ -527,6 +529,14 @@ class Agent:
                 power.note_wish(self, text)
                 self.step(text[0], iter(text[1:] + '\r'))
                 return
+            elif ('To what level do you want to teleport?' in self.single_message
+                  and getattr(self, '_quest_branch_destination', None) in (1, 6)
+                  and self.blstats.dungeon_number == 3 and self._text_prompt_escapes == 0):
+                self._text_prompt_escapes += 1
+                target = str(self._quest_branch_destination)
+                self.log(f'QUEST choosing Home {target} for the controlled level teleport')
+                self.step(target, iter('\r'))
+                return
             elif jf_config.LEVELPORT_DEEP and 'To what level do you want to teleport?' in self.single_message and \
                     hasattr(self, 'blstats') and self.blstats.dungeon_number in (0, 1) and \
                     self._text_prompt_escapes == 0:
@@ -535,9 +545,16 @@ class Agent:
                 # level (bottom-1) when that is shallower. 50 is the top of the progress table (Dlvl 51 is not in
                 # it: harness wr2-unknown seeds 5 and 11 landed on 51 and scored only their Valley). ESC cancels the
                 # teleport, and a level teleporter is used up before it asks.
-                self.log('LEVELPORT controlled level teleport: asking for level 50')
+                from .quest_kit import levelport_target
+                target = levelport_target(self)
                 self._text_prompt_escapes += 1   # one answer per prompt; a re-ask falls back to ESC
-                self.step('5', iter('0\r'))
+                if target is None:
+                    self.log('LEVELPORT no known destination advances the quest')
+                    self.step(A.Command.ESC)
+                else:
+                    self.log(f'LEVELPORT controlled level teleport: asking for level {target}')
+                    answer = str(target) + '\r'
+                    self.step(answer[0], iter(answer[1:]))
                 return
             elif jf_config.GENOCIDE_POLICY and ('do you want to genocide' in self.single_message or
                                                 'class of monsters do you wish to genocide' in self.single_message):
@@ -590,7 +607,7 @@ class Agent:
             return
         self._teleport_prompt_escapes = 0
 
-        if b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
+        if not getattr(self, '_endgame_dialogue', False) and b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
             # a foocubus: don't let it put a (maybe cursed: levitation strands a dive) ring on us
             if 'Would you wear it for me?' in self.single_message:
                 self.type_text('n')
@@ -1032,6 +1049,10 @@ class Agent:
 
         mask = utils.isin(self.glyphs, G.FLOOR, G.STAIR_UP, G.STAIR_DOWN, G.DOOR_OPENED, G.TRAPS,
                           G.ALTAR, G.FOUNTAIN)
+        # The Valkyrie levels contain broad frozen lakes. Ice is ordinary walkable terrain;
+        # the water/lava pass below also handles previously seen ice that has melted.
+        if level.dungeon_number == Level.QUEST:
+            mask |= self.glyphs == SS.S_ice
         level.walkable[mask] = True
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
@@ -3102,7 +3123,11 @@ class Agent:
         # TODO: read intrinsics
         if self.character.race != Character.ORC and permonst.mflags1 & MON.M1_POIS != 0 and not starving and \
                 not poison_ok:
-            return False
+            if not jf_config.QUEST_POISON:
+                return False
+            from .quest_food import can_risk
+            if not getattr(self, '_quest_poison_res', False) and not can_risk(self, monster_id):
+                return False
 
         # TODO: read intrinsics
         if permonst.mflags1 & MON.M1_ACID != 0 and not starving:
@@ -3227,9 +3252,7 @@ class Agent:
             return False
         return weight + 2 * MON.permonst(monster_id + nh.GLYPH_MON_OFF).cwt <= self.character.carrying_capacity
 
-    _PET_EATS = re.compile(r"\b(?:kitten|housecat|large cat|little dog|dog|large dog|pony|horse|warhorse) eats ")
-    _PET_RATION_WARNING = re.compile(
-        r"\b(kitten|housecat|large cat|little dog|large dog|dog) is confused from hunger\b", re.I)
+    _PET_EATS = re.compile(r"\b(?:kitten|housecat|large cat|little dog|dog|large dog|pony|horse|warhorse) (?:eats|devours) ")
 
     def _note_pet_hunger(self):
         """PET_HUNGER_FIX: dogmove.c dog_hunger prints '<pet> is confused from hunger.' (only for a tame monster) once
@@ -3238,60 +3261,12 @@ class Agent:
         if bl is None:
             return
         msg = self.message or ''
-        if ' is confused from hunger' in self.single_message:
-            # A --More-- screen can carry the warning before we can act. Its turn is in the new observation.
-            turn = int(self._observation['blstats'][nh.NLE_BL_TIME])
-            warning = self._PET_RATION_WARNING.search(self.single_message)
-            if warning and turn != self._pet_ration_turn:
-                self._pet_ration_turn = turn
-                self._pet_ration_species = warning.group(1).lower()
         if 'is confused from hunger' in msg:
             if self._pet_starving_until < bl.time:
                 self.log('PET starving (confused from hunger): leaving the corpses to it')
             self._pet_starving_until = bl.time + jf_config.PET_HUNGER_TURNS
         elif self._pet_starving_until >= bl.time and self._PET_EATS.search(msg):
             self._pet_starving_until = -1
-
-    @Strategy.wrap
-    def feed_hungry_pet(self):
-        bl = self.blstats
-        if self._pet_ration_species is None or bl.time - self._pet_ration_turn not in (0, 1):
-            yield False
-            return
-        ch = self.character
-        if (ch.role, ch.race, ch.alignment, ch.gender) != (ch.VALKYRIE, ch.DWARF, ch.LAWFUL, ch.FEMALE) or \
-                ch.prop.blind or ch.prop.hallu or ch.prop.polymorph or any(self.last_observation['misc']) or \
-                bl.hunger_state > Hunger.NOT_HUNGRY or bl.hitpoints * 2 <= bl.max_hitpoints:
-            yield False
-            return
-        targets = [(y, x) for y, x in self.neighbors(bl.y, bl.x, shuffle=False)
-                   if MON.is_pet(self.glyphs[y, x]) and MON.permonst(self.glyphs[y, x]).mname == self._pet_ration_species]
-        if len(targets) != 1:
-            yield False
-            return
-        rations = [item for item in self.inventory.items
-                   if item.is_unambiguous() and item.object.name == 'food ration' and
-                   item.status != Item.CURSED and item.shop_status == Item.NOT_SHOP]
-        dog_food = next((i for i in self.inventory.items if i.is_unambiguous()
-                         and i.object.name in ('tripe ration', 'meatball', 'meat stick')
-                         and i.status != Item.CURSED and i.shop_status == Item.NOT_SHOP), None)
-        if not rations and dog_food is None:
-            yield False
-            return
-        ration = dog_food if dog_food is not None else rations[0]
-        if dog_food is None and sum(item.count for item in rations) == 1:
-            # Keep the hero's last ration unless a replacement is within two walking steps.
-            distance = self.bfs()
-            nearby = (distance >= 0) & (distance <= 2) & ~self.current_level().shop
-            if not np.any(nearby & np.isin(self.glyphs, ration.glyphs)):
-                yield False
-                return
-
-        yield True
-        direction = self.calc_direction(bl.y, bl.x, *targets[0])
-        self.log(f'PET feeding {self._pet_ration_species} {ration.object.name} {direction}')
-        self._pet_ration_species = None  # one throw even if --More-- repeats this turn's warning
-        self.fire(ration, direction)
 
     @utils.debug_log('eat_corpses_from_ground')
     @Strategy.wrap

@@ -1063,7 +1063,13 @@ class Inventory:
                 continue
 
             # (ARMOR_UP: a tie keeps what we wear -- no swap for nothing)
-            if best_ac[slot] is None or best_ac[slot] > ac or (armor_up and best_ac[slot] == ac and item.equipped):
+            score, previous = ac, best_ac[slot]
+            if jf_config.QUEST_ARMOR:
+                from ..quest_armor import effective_ac
+                score = effective_ac(item)
+                if best_items[slot] is not None:
+                    previous = effective_ac(best_items[slot])
+            if previous is None or previous > score or (armor_up and previous == score and item.equipped):
                 best_ac[slot] = ac
                 best_items[slot] = item
 

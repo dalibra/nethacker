@@ -236,6 +236,9 @@ class CastlePassage:
             self._log(f'resuming the passage ({self._resumes}): a way across turned up after "{why}"')
 
     def active(self):
+        if jf_config.FRONT_DOOR and self.castle_key is not None and self.agent.current_level().key() == self.castle_key \
+                and self.dive.front.ready_before_lift_trials():
+            return False
         if jf_config.BREACH_RESUME and self.given_up and jf_config.CASTLE_PASSAGE:
             self._maybe_resume()
         return jf_config.CASTLE_PASSAGE and self.castle_key is not None and not self.given_up and \
@@ -402,6 +405,19 @@ class CastlePassage:
         is taken straight off again (6 turns to live)."""
         agent = self.agent
         letter = agent.inventory.items.get_letter(item)
+        if jf_config.QUEST_KIT:
+            from . import castle_cross
+            from .item import Item
+            previous = castle_cross.worn_amulet(self)
+            if previous is not None and castle_cross._mb(self).get(previous.glyphs[0]) == 'no':
+                if previous.status != Item.CURSED and not (previous.is_unambiguous() and
+                        previous.object.name in ('amulet of reflection', 'amulet of life saving')):
+                    self._remove_ring(previous)
+                    if castle_cross.worn_amulet(self) is None:
+                        self._log(f'removed the amulet that failed the breathing test before trying {item.text!r}')
+                    else:
+                        self._tested.add(item.glyphs[0])
+                        return
         self._tested.add(item.glyphs[0])
 
         def gen():
@@ -1141,7 +1157,7 @@ class CastlePassage:
         self._tries.pop('wielded', None)   # the pick-axe is in hand now
         return True
 
-    def _smash_boulder(self):
+    def _smash_boulder(self, target=None, clear_pile=False):
         """Dig through a boulder next to us with the pick-axe ('The boulder falls apart'), at most three
         tries per square."""
         agent = self.agent
@@ -1150,10 +1166,13 @@ class CastlePassage:
             return False
         y0, x0 = agent.blstats.y, agent.blstats.x
         for y, x in agent.neighbors(y0, x0, shuffle=False):
+            if target is not None and (y, x) != target:
+                continue
             if agent.glyphs[y, x] not in G.BOULDER:
                 continue
             key = ('boulder', int(y), int(x))
-            if self._tries.get(key, 0) >= 3:
+            cleared = ('cleared boulders', int(y), int(x))
+            if self._tries.get(key, 0) >= 3 or (clear_pile and self._tries.get(cleared, 0) >= 20):
                 continue
             self._tries[key] = self._tries.get(key, 0) + 1
             d = agent.calc_direction(y0, x0, y, x)
@@ -1167,6 +1186,15 @@ class CastlePassage:
                 elif agent.single_message.startswith('In what direction'):
                     agent.step(A.Command.ESC)
             self._log(f'boulder dig {d}: {agent.message!r}')
+            if clear_pile and 'boulder falls apart' in agent.message:
+                self._tries[key] = 0
+                self._tries[cleared] = self._tries.get(cleared, 0) + 1
+                # Rocks left by the broken boulder cover the floor. The terrain memory otherwise still blocks it.
+                level = agent.current_level()
+                if agent.glyphs[y, x] not in G.BOULDER and level.objects[y, x] in G.BOULDER:
+                    level.objects[y, x] = -1
+                    level.walkable[y, x] = True
+                    agent.last_bfs_step = -1
             self._tries.pop('wielded', None)   # the pick-axe is in hand again
             return True
         return False

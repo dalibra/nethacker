@@ -245,6 +245,10 @@ def on_castle_level(agent):
 
 def _jump_dungeon_ok(agent):
     """Where a controlled level teleport goes deep: the main line (-> the Valley) or Gehennom (-> bottom-1)."""
+    if jf_config.QUEST_KIT:
+        from .quest_kit import levelport_target
+        if levelport_target(agent) is None:
+            return False
     return agent.blstats.dungeon_number in (DUNGEONS_OF_DOOM, GEHENNOM) and \
         agent.current_level().dungeon_number != Level.SOKOBAN
 
@@ -535,7 +539,8 @@ def _altar_items(agent):
     """Carried rings, potions, scrolls and amulets whose BUC we don't know (the display shows no B/U/C word)."""
     out = []
     for it in _items(agent):
-        if it.category not in _ALTAR_CLASSES or it.equipped or buc_known(it):
+        lamp = it.category == nh.TOOL_CLASS and O.from_name('magic lamp') in it.objs
+        if (it.category not in _ALTAR_CLASSES and not lamp) or it.equipped or buc_known(it):
             continue
         if it.category == nh.SCROLL_CLASS and jf_config.SCARE_KEEP:
             continue   # SCARE_KEEP never drops a possible scare monster scroll (and never picks one up again)
@@ -1159,6 +1164,8 @@ def _lottery_place(agent):
 
 def _castle_gamble_on(agent):
     """On the castle with the lift plan over: given up, or no passage logic at all (CASTLE_PASSAGE off)."""
+    if jf_config.QUEST_KIT:
+        return False
     dive = _dive(agent)
     if not jf_config.TC_CASTLE_GAMBLE or dive is None or not _on_castle(agent):
         return False
