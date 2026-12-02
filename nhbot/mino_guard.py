@@ -250,13 +250,8 @@ class MinoGuard:
         one ray wand fight2 fires that stops a minotaur for good -- is kept for one, except in an HP emergency (below
         WAND_RESERVE_HP with a hostile within 2). (fight2 never zaps sleep, teleportation or polymorph: beams and
         sleep aren't 'offensive usable'; cold is COLD_RESERVE's.)"""
-        if item.category != nh.WAND_CLASS or not item.is_unambiguous() or item.object != _W['death']:
-            return False
-        if (jf_config.QUEST_KIT and not self.dive.quest_route.surtur_died_here
-                and 'bell' not in self.dive.quest_route.carry and self.agent.blstats.dungeon_number == 3
-                and self.agent.blstats.hitpoints >= .35 * self.agent.blstats.max_hitpoints):
-            return True
-        if not jf_config.MINO_GUARD:
+        if not jf_config.MINO_GUARD or item.category != nh.WAND_CLASS or not item.is_unambiguous() or \
+                item.object != _W['death']:
             return False
         return not self.dive._reserve_emergency()
 

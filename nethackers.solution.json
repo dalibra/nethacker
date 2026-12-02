@@ -1,6 +1,6 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-amulet",
+  "name": "val-shoreline",
   "root": ".",
   "parents": [
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
