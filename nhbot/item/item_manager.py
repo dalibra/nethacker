@@ -254,24 +254,15 @@ class ItemManager:
     @utils.copy_result
     @functools.lru_cache(1024 * 1024)
     def parse_text(text, category=None, glyph=None):
-        if 'candelabrum' in text.lower():
-            text = re.sub(r' \((?:no|[1-7]) candles?( attached|, lit)\)',
-                          lambda m: ' (lit)' if m[1] == ', lit' else '', text)
         assert glyph is None or nh.glyph_is_normal_object(glyph), glyph
+        if 'candelabrum' in text.lower():
+            text = re.sub(r' \((?:no|[1-7]) candles?(?: attached|, lit)\)', '', text)
 
         if category is None and glyph is not None:
             category = ord(nh.objclass(nh.glyph_to_obj(glyph)).oc_class)
         assert glyph is None or category is None or category == ord(nh.objclass(nh.glyph_to_obj(glyph)).oc_class)
 
         assert category not in [nh.RANDOM_CLASS]
-
-        # objnam.c corpse_xname puts personal names before the BUC and partly-eaten adjectives.
-        if "'" in text and 'corpse' in text:
-            possessive = re.match(r"^(?:the )?([A-Za-z][A-Za-z -]*?)(?:'s|') "
-                                  r"((?:(?:cursed|uncursed|blessed|partly eaten) )*)corpse(?=$| \()", text)
-            if possessive:
-                owner, adjectives = possessive.groups()
-                text = 'the ' + adjectives + owner + ' corpse' + text[possessive.end():]
 
         matches = re.findall(
             r'^(a|an|the|\d+)'

@@ -12,9 +12,11 @@ from .expedition_inventory import known_inventory, ObservedWands
 from .gehennom_journey import GehennomJourney
 from .tower_route import TowerRoute
 from .sanctum_exit import SanctumExit
-from .invocation_moat import InvocationMoat
 from .wizard_approach import WizardApproach
 from .postquest_sanctum import Sanctuary
+from .postquest_return import AmuletReturn
+from .invocation_moat import InvocationMoat
+from .postquest_upper_defense import UpperDefense
 from .wizard_scry import WizardScry
 
 
@@ -41,8 +43,12 @@ class FieldExpedition:
         self.tower = TowerRoute()
         self.journey = GehennomJourney()
         self.journey.tower = self.tower
-        self.exit = SanctumExit(12)
-        self.moat = InvocationMoat('boots')
+        self.exit = SanctumExit(0)
+        self.amulet_escape = AmuletReturn(2, 0, False, False, True, True)
+        self.home_departed = False
+        self.upper_defense = UpperDefense('rays')
+        self.moat = InvocationMoat('ice')
+        self.amulet_escape.sustain = True
         self.return_trip = None
         self.offering = AstralOffering()
 
@@ -60,15 +66,34 @@ class FieldExpedition:
                 terrain[seen != 0] = seen[seen != 0]
         key = None
         if self.return_trip is not None:
-            key = self.exit.key(obs, self.tower)
+            if not self.home_departed and self.tower.sanctum is not None and (branch,depth)!=self.tower.sanctum and not any(obs['misc']):
+                self.home_departed=True
+                previous=self.amulet_escape
+                self.amulet_escape=AmuletReturn(previous.music,previous.rest,previous.direct,previous.corner,previous.carry_stone,previous.range_vortex)
+                self.amulet_escape.sustain=previous.sustain
+                self.return_trip=AscentRoute({})
+                self.exit=type(self.exit)(self.exit.music_interval)
+                self.exit.observe(obs,self.tower)
+            if self.home_departed and hasattr(self, "observed_trail"):
+                key = self.observed_trail.screen(obs,self.return_trip)
+            if key is None and not self.amulet_escape.prompts:
+                key = self.upper_defense.key(obs,self.tower)
+            if key is None:
+                key = self.amulet_escape.key(obs,self.tower,self.return_trip)
             if key is None and (branch, depth) in self.exit.levels:
-                key = self.moat.key(obs, self.tower, self.exit.levels[branch, depth], self.return_trip)
+                key = self.moat.key(obs,self.tower,self.exit.levels[branch,depth],self.return_trip)
+            if key is None and hasattr(self, "observed_trail"):
+                key = self.observed_trail.key(obs,self.tower)
+            if key is None and hasattr(self, "observed_trail"):
+                key = self.observed_trail.survey(obs,self.return_trip,self.tower,True)
+            if key is None:
+                key = self.exit.key(obs, self.tower)
             if int(stats[12]) == -5:
                 key = self.offering.key(obs, self.return_trip)
             if key is None:
                 key = self.return_trip.key(obs)
-            if key is None:
-                key = self.exit.unanswered(obs, self.return_trip)
+            if key is None and hasattr(self, "observed_trail"):
+                key = self.observed_trail.fallback(obs,self.return_trip)
         elif branch in (1, 6) or self.journey.sick_escape:
             key = self.sanctuary.key(obs, self.tower)
             if key is None:

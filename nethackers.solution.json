@@ -1,6 +1,6 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-public-sanctum",
+  "name": "val-return",
   "root": ".",
   "parents": [
     "github.com/dalibra/nethacker@28b1a881943fe3703db49234a60ffee71bef0048",

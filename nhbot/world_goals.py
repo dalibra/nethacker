@@ -12,7 +12,6 @@ class WorldGoals:
         self.trying = None
         self.wrong_stairs = set()
         self.sweeps = {}
-        self.last_choice = {}
 
     def intent(self, agent):
         obs = agent._observation
@@ -54,7 +53,13 @@ class WorldGoals:
             candidates = []
             for y, x in zip(*shelves.nonzero()):
                 p = int(y), int(x)
-                if p == pos or self.last_choice.get((level, p), -1) > bl.time:
+                if (
+                    p == pos
+                    or agent.global_logic.endgame.failed.get(
+                        ((level, pos), Intent("walk", point=p)), -1
+                    )
+                    > bl.time
+                ):
                     continue
                 items = world.items[p]
                 if items and all(
@@ -97,7 +102,7 @@ class WorldGoals:
                 dest
                 and dest[0][0] == 6
                 or dest is None
-                and (len(upstairs) > 1 or discovered_main)
+                and (len(upstairs) > 1 or discovered_main or "bell" in held)
             )
         ]
         if pos in candidates:
@@ -110,6 +115,13 @@ class WorldGoals:
                 return Intent("walk", point=min(pts, key=lambda p: dis[p]))
         # Try a bounded sweep of each candidate level before the speed-oriented deep diver moves on.
         since = self.sweeps.setdefault(level, int(bl.time))
-        if bl.time - since < 45 and len(upstairs) < 2:
+        # A quest-complete hero can test an unlabelled upstairs and return through it if it leads to the previous maze.
+        # Let exploration find the second stair in these large dark levels before the speed-oriented diver digs through.
+        budget = (
+            250
+            if "bell" in held and any("orb of fate" in raw for _, raw in bag)
+            else 45
+        )
+        if bl.time - since < budget and len(upstairs) < 2:
             return Intent("explore")
         return None

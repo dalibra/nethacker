@@ -9,7 +9,19 @@ import os
 QUEST_KIT = False
 QUEST_ARMOR = False
 QUEST_POISON = False
+QUEST_FOOD_XL = 14
+QUEST_RATIONS = True
+QUEST_ENCHANT_XL = 14
 QUEST_TRAVEL_WISH = ''
+QUEST_EXPECTED_LEVEL = 0
+QUEST_WRAITH_PREP = False
+QUEST_DEFER_REFLECTION = False
+QUEST_CASTLE_ORB = True
+QUEST_LAMP_TOUR = 0
+QUEST_LAMP_TRAIN = False
+QUEST_LAST_TRAVEL = 'levitation'
+QUEST_CASTLE_TRAINING = 'wraiths'
+QUEST_GUARDIAN = False
 
 # Fixes that change the levelling tour. Split by WHEN they first change a game:
 # LATE: only at a specific hazard (gas spore next to the pet, cockatrice corpse, passive-damage
@@ -1390,7 +1402,7 @@ GRIND_SESSILE = False
 # prayer. prep/readiness.py turns those lines into the READINESS metric. prep_log.py only reads state (never steps,
 # never draws a random number); runs with it on replay the flag-off games byte-identically. A no-op in the arena
 # (agent.log writes nothing without JF_LOG_DIR).
-PREP_LOG = True
+PREP_LOG = False
 
 # ---------------------------------------------------------------------------------------------------------------------
 # PREP track (prep lane, all off): a better-prepared character at the castle -- measured by READINESS (prep-metric's
