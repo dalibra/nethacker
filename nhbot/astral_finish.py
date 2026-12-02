@@ -10,14 +10,13 @@ from .endgame import ALIGNMENT, inventory, kind, position, text
 class AstralOffering:
     def __init__(self):
         self.examined = set()
-        self.wrong = set()
         self.probing = None
         self.verified = None
         self.waiting = None
         self.finishing = False
         self.last_try = -1
 
-    def key(self, obs, route=None):
+    def key(self, obs):
         stats = obs["blstats"]
         if not self.finishing and int(stats[nh.NLE_BL_DEPTH]) != -5:
             return None
@@ -28,9 +27,6 @@ class AstralOffering:
             if obs["misc"][0]:
                 return ord("n")
             return ord(" ")
-        if int(stats[nh.NLE_BL_CONDITION]) & nh.BL_MASK_BLIND and self.waiting is None:
-            self.probing = None
-            return None
         level, pos = position(obs)
         place = (level, pos)
         if self.waiting:
@@ -57,10 +53,6 @@ class AstralOffering:
                 and match[1] == ALIGNMENT.get(int(stats[nh.NLE_BL_ALIGN]))
             ):
                 self.verified = place
-            if match and self.probing == place and self.verified != place:
-                self.wrong.add(pos)
-                if route is not None:
-                    route.altar_bad.add(pos)
             if obs["misc"][2]:
                 return ord(" ")
             self.probing = None
@@ -74,8 +66,6 @@ class AstralOffering:
         items = [
             (letter, raw) for letter, raw in inventory(obs) if kind(raw) == "amulet"
         ]
-        if route is not None and route.amulet_marked:
-            items = [(letter, raw) for letter, raw in items if "named sanctum" in raw]
         if not items:
             return None
         if self.verified == place:
@@ -85,13 +75,6 @@ class AstralOffering:
             self.waiting = items[0][0]
             self.last_try = turn
             return int(nh.Command.OFFER)
-        if (
-            route is not None
-            and route.astral_targets
-            and pos not in route.astral_targets
-            and "altar" not in message
-        ):
-            return None
         self.examined.add(place)
         self.probing = place
         return int(nh.Command.LOOK)

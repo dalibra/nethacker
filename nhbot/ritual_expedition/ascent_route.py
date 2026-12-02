@@ -111,6 +111,8 @@ class AscentRoute:
         airborne = bool(int(b[nh.NLE_BL_CONDITION]) & (nh.BL_MASK_FLY | nh.BL_MASK_LEV))
         if airborne:
             walking |= np.isin(terrain, [O + 32, O + 34, O + 41])
+        elif depth > 0 and any(("water walking" in s or "named vlad shoes" in s) and "being worn" in s for _,s in bag):
+            walking |= np.isin(terrain, [O + 32, O + 41])
         occupied = (glyph >= 0) & (glyph < O)
         walking |= occupied & (
             (terrain == 0)

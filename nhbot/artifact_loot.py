@@ -54,52 +54,27 @@ class ArtifactLoot:
         self.inspected = []
         self.remaining_keys = 0
         self.landing_letter = None
-        self.witnessed_amulets = set()
-        self.required_amulet_mark = False
 
     def _wanted(self, raw, bag, gold, level):
         raw = raw.lower()
         item = kind(raw.rstrip("."))
-        if (
-            item is None
-            and self.tile in self.witnessed_amulets
-            and re.match(
-                r"^(?:an? |the )?(?:blessed |uncursed |cursed )?amulet(?:[. ]*$)", raw
-            )
-        ):
-            # Blind touch can leave the exact appearance unknown on a witnessed high priest's death pile.
-            item = "amulet"
         if item not in {"book", "holder", "amulet", "candles"}:
             return False
         if item == "candles" and candle_count(bag) >= 7:
             return False
-        if item == "amulet" and self.required_amulet_mark:
-            if any("named sanctum" in s and kind(s) == "amulet" for _, s in bag):
-                return False
-            if "named sanctum" not in raw:
-                return False
-        elif item != "candles" and any(kind(s) == item for _, s in bag):
+        if item != "candles" and any(kind(s) == item for _, s in bag):
             return False
         if "for sale" in raw or "zorkmid" in raw:
             prices = PRICE.findall(raw)
             if not prices or int(prices[0]) > gold:
                 return False
-        return (
-            item == "candles"
-            or level[0] in (1, 6)
-            or item == "amulet"
-            and self.tile in self.witnessed_amulets
-        )
+        return item == "candles" or level[0] in (1, 6)
 
     def key(self, obs):
         level, pos = position(obs)
         loc = level, pos
         b = obs["blstats"]
-        if (
-            int(b[nh.NLE_BL_HPMAX]) <= 0
-            or level[0] not in (1, 2, 6)
-            and loc not in self.witnessed_amulets
-        ):
+        if int(b[nh.NLE_BL_HPMAX]) <= 0 or level[0] not in (1, 2, 6):
             self.phase = None
             return None
         turn = int(b[nh.NLE_BL_TIME])

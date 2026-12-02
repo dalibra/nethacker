@@ -1543,15 +1543,9 @@ def _unload(castle):
     """Drop what is heavy and not needed for the crossing (armour worn, weapons wielded, the digging tool, wands,
     rings, amulets, keys and food stay) so that we can climb out of the water again."""
     agent = castle.agent
-    from .endgame import kind
-    from .item import flatten_items
-    from .quest_route import quest_loot
     keep_names = ('skeleton key', 'lock pick', 'credit card', 'pick-axe', 'dwarvish mattock')
     drop = []
     for it in castle._items():
-        if any(quest_loot(held) or kind(held.text or '') in ('holder','book','amulet','candles')
-               for held in flatten_items([it])):
-            continue
         if it.equipped or it.category in (nh.COIN_CLASS, nh.WAND_CLASS, nh.RING_CLASS, nh.AMULET_CLASS,
                                           nh.FOOD_CLASS):
             continue

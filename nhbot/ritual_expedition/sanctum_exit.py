@@ -18,6 +18,7 @@ class SanctumExit:
         self.entered = {}
         self.open_doors = {}
         self.last_door = None
+        self.ray_until = {}
         self.last = None
 
     def observe(self, obs, tower):
@@ -39,6 +40,17 @@ class SanctumExit:
     def queue(self, key, *answers):
         self.prompts = list(answers)
         return int(key)
+
+    def unanswered(self, obs, route):
+        msg = text(obs['message']).lower()
+        if obs['misc'][2] or b'--More--' in obs['tty_chars'].tobytes():
+            return ord(' ')
+        if obs['misc'][1]:
+            return 13 if msg.startswith(('call ', 'what do you want to call')) else 27
+        if obs['misc'][0]:
+            return ord('y') if 'still climb' in msg else 27
+        # At a dead end the next search can reveal a secret corridor or door.
+        return ord('s')
 
     def key(self, obs, tower):
         level, pos = position(obs)
@@ -116,6 +128,20 @@ class SanctumExit:
                     return self.queue(nh.Command.QUAFF, ('what do you want', cure))
         glyphs = obs['glyphs']
         y, x = pos
+        stomach = glyphs[(glyphs >= nh.GLYPH_SWALLOW_OFF) & (glyphs < nh.GLYPH_WARNING_OFF)]
+        if stomach.size:
+            species = int(stomach[0] - nh.GLYPH_SWALLOW_OFF) // 8
+            name = nh.permonst(species).mname.lower()
+            gas = 'vortex' in name or name in ('fog cloud', 'air elemental')
+            beams = (('teleportation','cold','fire','striking') if gas else
+                     ('digging','teleportation','death','cold','striking'))
+            for effect in beams:
+                for letter, raw in bag:
+                    if ('wand of '+effect in raw and ':0)' not in raw and 'unpaid' not in raw
+                            and self.ray_until.get(letter, -1) < now and not (effect == 'cold' and name == 'ice vortex')):
+                        self.ray_until[letter] = now + 1
+                        return self.queue(nh.Command.ZAP, ('what do you want',letter), ('direction',ord('h')))
+            return ord('h')
         close = glyphs[max(0,y-3):y+4, max(0,x-3):x+4]
         if self.music_interval and now >= self.next_music and np.count_nonzero((close >= 0) & (close < nh.NUMMONS)) >= 2:
             horn = next((l for l,s in bag if 'bugle' in s or 'tooled horn' in s or 'leather drum' in s), None)

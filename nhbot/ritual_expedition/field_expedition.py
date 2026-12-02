@@ -12,9 +12,9 @@ from .expedition_inventory import known_inventory, ObservedWands
 from .gehennom_journey import GehennomJourney
 from .tower_route import TowerRoute
 from .sanctum_exit import SanctumExit
+from .invocation_moat import InvocationMoat
 from .wizard_approach import WizardApproach
 from .postquest_sanctum import Sanctuary
-from .postquest_return import AmuletReturn
 from .wizard_scry import WizardScry
 
 
@@ -41,8 +41,8 @@ class FieldExpedition:
         self.tower = TowerRoute()
         self.journey = GehennomJourney()
         self.journey.tower = self.tower
-        self.exit = SanctumExit(0)
-        self.amulet_escape = AmuletReturn(2, 0, False, False, True, True)
+        self.exit = SanctumExit(12)
+        self.moat = InvocationMoat('boots')
         self.return_trip = None
         self.offering = AstralOffering()
 
@@ -60,15 +60,15 @@ class FieldExpedition:
                 terrain[seen != 0] = seen[seen != 0]
         key = None
         if self.return_trip is not None:
-            key = self.amulet_escape.key(obs,self.tower,self.return_trip)
-            if key is None and hasattr(self, "observed_trail"):
-                key = self.observed_trail.key(obs,self.tower)
-            if key is None:
-                key = self.exit.key(obs, self.tower)
+            key = self.exit.key(obs, self.tower)
+            if key is None and (branch, depth) in self.exit.levels:
+                key = self.moat.key(obs, self.tower, self.exit.levels[branch, depth], self.return_trip)
             if int(stats[12]) == -5:
                 key = self.offering.key(obs, self.return_trip)
             if key is None:
                 key = self.return_trip.key(obs)
+            if key is None:
+                key = self.exit.unanswered(obs, self.return_trip)
         elif branch in (1, 6) or self.journey.sick_escape:
             key = self.sanctuary.key(obs, self.tower)
             if key is None:

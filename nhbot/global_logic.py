@@ -9,16 +9,12 @@ from . import soko_solver
 from . import utils
 from . import jf_config
 from . import power
-from . import late_lamp_water, late_offering
-from . import quest_kit
-from . import quest_castle_stock
-from . import quest_rations
-from . import quest_fountain
-from . import quest_armor
+from . import quest_kit, quest_scroll_case, lamp_sanctuary, lamp_fountain
+from . import quest_armor, expedition_orb
 from . import quest_food
 from . import castle_power
 from . import castle_cross
-from . import castle_front, postquest_frost, postquest_conversion
+from . import castle_front
 from . import castle_landing
 from . import mino_guard
 from . import known_items
@@ -93,25 +89,33 @@ class ItemPriority(ItemPriorityBase):
             ret[item] = min(item.count, how_many_already_total + max_to_add) - (how_many_already_total - how_many_already)
             remaining_weight -= item.unit_weight(with_content=False) * (ret[item] - how_many_already)
 
-        if jf_config.QUEST_KIT:
-            from .quest_supplies import instrument
-            seeking = 'bell' in self.agent.global_logic.dive.quest_route.carry
+        if self.agent.character.role == self.agent.character.VALKYRIE:
             for item in items:
-                if late_lamp_water.keep(item,self.agent) or late_offering.keep(item,self.agent) or quest_kit.keep(item) or (seeking and item.shop_status == Item.NOT_SHOP and instrument(item)):
+                if lamp_sanctuary.keep(item, self.agent):
                     add_item(item)
 
-        for item in items:
-            if quest_loot(item) == 'orb':
-                add_item(item)
+        if jf_config.QUEST_KIT:
+            for item in items:
+                if quest_kit.keep(item):
+                    add_item(item)
 
-        for item in items:
-            if endgame_item_kind((item.text or '').lower()) in ('amulet', 'book', 'bell', 'holder'):
-                add_item(item)
-        candle_budget = 7 - sum(i.count for i in forced_items if endgame_item_kind(i.text or '') == 'candles')
-        for item in items:
-            if candle_budget > 0 and endgame_item_kind(item.text or '') == 'candles' and item.shop_status != Item.FOR_SALE:
-                add_item(item, min(candle_budget, item.count))
-                candle_budget -= min(candle_budget, item.count)
+        if jf_config.QUEST_KIT:
+            for item in items:
+                if quest_loot(item) == 'orb':
+                    add_item(item)
+
+            for item in items:
+                if endgame_item_kind((item.text or '').lower()) in ('amulet', 'book', 'bell', 'holder'):
+                    add_item(item)
+            candle_budget = 7 - sum(i.count for i in forced_items if endgame_item_kind(i.text or '') == 'candles')
+            for item in items:
+                if candle_budget > 0 and endgame_item_kind(item.text or '') == 'candles' and item.shop_status != Item.FOR_SALE:
+                    add_item(item, min(candle_budget, item.count))
+                    candle_budget -= min(candle_budget, item.count)
+
+            for item in items:
+                if endgame_item_kind((item.text or '').lower()) in ('amulet', 'book', 'bell', 'holder'):
+                    add_item(item)
 
         for item in items:
             if item.is_container() and item.status in [Item.UNCURSED, Item.BLESSED] and item.objs[0].desc == 'bag':
@@ -282,6 +286,7 @@ class ItemPriority(ItemPriorityBase):
         for item in items:
             if item.is_container() and item is not bag and ret_inv.get(item, 0) != 0:
                 r[item] = [0 for _ in items]
+        quest_scroll_case.protect_inventory_plan(self.agent, r, items)
         return r
 
 
@@ -586,7 +591,7 @@ class GlobalLogic:
         # is not dipped
         tool = self.dive.digging_tool()
         main = self.agent.inventory.items.main_hand
-        if (jf_config.PREP_EXCAL_DIVE or quest_fountain.training(self.agent)) and main is not None and main is candidate:
+        if jf_config.PREP_EXCAL_DIVE and main is not None and main is candidate:
             if main.status == Item.CURSED or not self.agent.inventory.wield(tool):
                 self.dive._prep_dip_block_until = self.agent.blstats.time + 500
             return
@@ -725,15 +730,14 @@ class GlobalLogic:
         # 8 times at XL 7, and dove at XL 8 with 'a cursed thoroughly rusty +1 long sword (weapon in hand)' --
         # digging_tool() None, a tool-less dive (0.206; base 0.466). A digger doesn't need Excalibur.
         # (PREP_EXCAL_DIVE: the tool goes in hand before the dip instead, see dip_for_excalibur)
-        training = quest_fountain.training(self.agent)
-        if jf_config.NO_DIP_WITH_TOOL and self.dive.digging_tool() is not None and not (jf_config.PREP_EXCAL_DIVE or training):
+        if jf_config.NO_DIP_WITH_TOOL and self.dive.digging_tool() is not None and not jf_config.PREP_EXCAL_DIVE:
             return False
         # DEMON_NO_REDIP: not while a released water demon is about -- when it fled out of the vigil's reach the
         # bot walked back to the fountain and dipped twice more next to it, then fought it (DEMON_FIX replay of
         # jf16 s8: killed by the demon 480 turns after the release)
         if jf_config.DEMON_NO_REDIP and bl.time <= self.dive._demon_vigil_until:
             return False
-        if (jf_config.PREP_EXCAL_DIVE or training) and bl.time <= self.dive._prep_dip_block_until:
+        if jf_config.PREP_EXCAL_DIVE and bl.time <= self.dive._prep_dip_block_until:
             return False
         # PREP_EXCAL_XL: dip from that XL (fountain.c's minimum is 5) instead of 7, see jf_config
         min_xl = jf_config.PREP_EXCAL_XL or 7
@@ -1207,9 +1211,9 @@ class GlobalLogic:
             # teleportation take us to the Valley and on to Gehennom's bottom-1 -- above the fight and the dive
             .preempt(self.agent, [
                 tele_route.teleport_route_strategy(self.agent),
-                late_lamp_water.release_by_stairs(self.agent).repeat(),
-                late_lamp_water.sanctify(self.agent).repeat(),
-                late_lamp_water.seek(self.agent).repeat(),
+                lamp_sanctuary.equip_lamp_gift(self.agent),
+                lamp_fountain.make_water(self.agent).repeat(),
+                lamp_sanctuary.prepare(self.agent).repeat(),
                 quest_kit.use_resources(self.agent).every(5),
                 quest_armor.equip(self.agent).every(6),
                 quest_food.eat_for_resistance(self.agent).every(5),
@@ -1231,18 +1235,14 @@ class GlobalLogic:
                 self.dive.deep_items_strategy().condition(lambda: jf_config.DEEP_ITEMS),
             ])
             .preempt(self.agent, [
+                expedition_orb.travel(self.agent),
+                quest_scroll_case.pack(self.agent),
                 quest_wraith.hunt(self.agent),
-                quest_rations.provision(self.agent),
-                quest_castle_stock.wear_conflict(self.agent),
                 quest_kit.castle_provisions(self.agent),
-                quest_kit.summon_guardian(self.agent),
                 self.quest_training.train(),
                 endgame_bridge.strategy(self.agent),
             ])
             .preempt(self.agent, [
-                postquest_conversion.prepare(self.agent),
-                postquest_frost.coast(self.agent),
-                quest_castle_stock.repel_guards(self.agent),
                 self.agent.emergency_strategy(),
             ])
             # dive-audit (KNOWN_ITEMS, known_items.py): in mortal danger while diving (critically low HP, or the last

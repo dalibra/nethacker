@@ -469,9 +469,7 @@ class Agent:
         self._observation = observation
         done = self.update_message_and_popup(observation)
         self.global_logic.endgame.observe(observation, self.single_message)
-        if self.single_message and 'surtur' in self.single_message.lower():
-            self.global_logic.dive.quest_route.duel_message(self.single_message)
-        if (jf_config.QUEST_POISON or jf_config.QUEST_KIT) and hasattr(self, 'blstats'):
+        if jf_config.QUEST_POISON and hasattr(self, 'blstats'):
             from .quest_food import note_message
             note_message(self, self.single_message or '')
         # TC_ROUTE (power_route.py): TC prompts, the tengu intrinsic and read effects are learned before the prompt
@@ -530,6 +528,14 @@ class Agent:
                 self.log(f'POWER wishing for {text!r}')
                 power.note_wish(self, text)
                 self.step(text[0], iter(text[1:] + '\r'))
+                return
+            elif ('To what level do you want to teleport?' in self.single_message
+                  and getattr(self, '_quest_branch_destination', None) in (1, 6)
+                  and self.blstats.dungeon_number == 3 and self._text_prompt_escapes == 0):
+                self._text_prompt_escapes += 1
+                target = str(self._quest_branch_destination)
+                self.log(f'QUEST choosing Home {target} for the controlled level teleport')
+                self.step(target, iter('\r'))
                 return
             elif jf_config.LEVELPORT_DEEP and 'To what level do you want to teleport?' in self.single_message and \
                     hasattr(self, 'blstats') and self.blstats.dungeon_number in (0, 1) and \
@@ -806,7 +812,6 @@ class Agent:
 
         level = self.current_level()
 
-        conservative = jf_config.QUEST_RATIONS and jf_config.QUEST_KIT and self.blstats.experience_level >= 12
         if not self.character.prop.hallu and mnames:
             old_mons = self._previous_glyphs.copy()
             old_mons[~utils.isin(self._previous_glyphs, G.MONS, G.INVISIBLE_MON)] = -1
@@ -823,27 +828,15 @@ class Agent:
                 monster_id = glyph - nh.GLYPH_MON_OFF
                 corpse_glyph = MON.body_from_name(mname)
                 recorded = []
-                disappeared = list(zip(*utils.isin(mons, [glyph]).nonzero()))
-                for y, x in disappeared:
-                    if conservative and len(disappeared) > 1 and self.glyphs[y, x] != corpse_glyph:
-                        continue
+                for y, x in zip(*utils.isin(mons, [glyph]).nonzero()):
                     # TODO: it works because level.items is updated in `inventory.check_items`
                     if all(map(lambda item: item.is_corpse() and item.monster_id != monster_id, level.items[y, x])):
-                        age = self.blstats.time
-                        if conservative:
-                            key = (int(y), int(x), monster_id)
-                            oldest, last = level.corpse_seen.get(key, (age, age))
-                            if age - last <= 400:
-                                age = min(age, oldest)
-                            level.corpse_seen[key] = (age, self.blstats.time)
-                        level.corpses_to_eat[y, x][monster_id] = age
+                        level.corpses_to_eat[y, x][monster_id] = self.blstats.time
                         recorded.append((int(y), int(x)))
                 # tour only: the dive's eating is dive-safety's (the first food arm's dives did worse)
-                if jf_config.CORPSE_TRACK and (not self.global_logic.dive.diving or
-                        any(k == level.key() and self.blstats.time - at <= 320
-                            for (k, _), at in getattr(self, '_lamp_altar_watch', {}).items())):
+                if jf_config.CORPSE_TRACK and not self.global_logic.dive.diving:
                     recorded += self._track_kill_positions(mname, level, recorded)
-                if jf_config.CORPSE_DEBUG or (getattr(self, '_late_water_bless_start', None) is not None and level.dungeon_number == 0 and self.blstats.time - self._late_water_bless_start <= 2000):
+                if jf_config.CORPSE_DEBUG:
                     was = [(int(y), int(x)) for y, x in zip(*utils.isin(self._previous_glyphs, [glyph]).nonzero())]
                     body = [(int(y), int(x)) for y, x in zip(*utils.isin(self.glyphs, [corpse_glyph]).nonzero())]
                     self.log(f'CORPSE kill {mname} recorded={recorded} was_at={was} bodies_now={body} '
@@ -856,21 +849,6 @@ class Agent:
         del level.corpses_to_eat[self.blstats.y, self.blstats.x]
 
         corpses = Counter((item for item in self.inventory.items_below_me if item.is_corpse()))
-        if conservative:
-            y, x = self.blstats.y, self.blstats.x
-            counts = Counter()
-            for item in corpses:
-                counts[item.monster_id] += item.count * corpses[item]
-            for mid, count in counts.items():
-                key = (y, x, mid)
-                known = old_possible_corpses[mid]
-                oldest, last = level.corpse_seen.get(key, (known, self.blstats.time))
-                if self.blstats.time - last <= 400:
-                    known = min(oldest, known)
-                level.corpse_seen[key] = (known, self.blstats.time)
-                if count == 1:
-                    level.corpses_to_eat[y, x][mid] = known
-            return
         for item, count in corpses.items():
             if count != 1:
                 continue
@@ -1075,8 +1053,6 @@ class Agent:
         # the water/lava pass below also handles previously seen ice that has melted.
         if level.dungeon_number == Level.QUEST:
             mask |= self.glyphs == SS.S_ice
-            if level.level_number >= 5:
-                mask |= utils.isin(self.glyphs, (SS.S_hodbridge, SS.S_vodbridge))
         level.walkable[mask] = True
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
@@ -1087,8 +1063,6 @@ class Agent:
 
         # trees (Monk quest home, some special levels) block movement like bars
         mask = utils.isin(self.glyphs, G.WALL, G.DOOR_CLOSED, G.BARS, G.TREE)
-        if level.dungeon_number == Level.QUEST and level.level_number >= 5:
-            mask |= utils.isin(self.glyphs, (SS.S_hcdbridge, SS.S_vcdbridge))
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
         level.walkable[mask] = False
@@ -1964,8 +1938,6 @@ class Agent:
         return True
 
     def zap(self, item, direction):
-        if jf_config.QUEST_KIT and item.is_unambiguous() and item.object.name == 'death':
-            self.log(f'QUEST KIT firing {item.text!r} toward {direction}')
         # astra: an empty wand prints "Nothing happens" without asking for a direction, and a blindly
         # queued direction key then becomes a move or a melee attack. Only answer the prompt if it's
         # there, and remember wands that turned out empty.
@@ -3151,8 +3123,10 @@ class Agent:
         # TODO: read intrinsics
         if self.character.race != Character.ORC and permonst.mflags1 & MON.M1_POIS != 0 and not starving and \
                 not poison_ok:
-            from .quest_food import enabled, can_risk
-            if not enabled(self) or (not getattr(self, '_quest_poison_res', False) and not can_risk(self, monster_id)):
+            if not jf_config.QUEST_POISON:
+                return False
+            from .quest_food import can_risk
+            if not getattr(self, '_quest_poison_res', False) and not can_risk(self, monster_id):
                 return False
 
         # TODO: read intrinsics

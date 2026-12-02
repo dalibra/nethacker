@@ -198,6 +198,7 @@ class GehennomJourney:
         self.next_orb = -1
         self.prayed = -1
         self.last_tower_prayer = -1000
+        self.tower_jump = None
 
     def _forage(self, obs, level, pos, bag):
         glyphs = obs["glyphs"]
@@ -479,6 +480,8 @@ class GehennomJourney:
             13
         ]
         self.sick_escape = True
+        if self.tower is not None and level in self.tower.tower_levels:
+            self.tower_jump = level, self.tower.tower_levels[level]
         self.next_orb = now + 100
         return self.dialogue.queue(
             nh.Command.INVOKE, (("what do you want to invoke",), orb)
@@ -488,6 +491,14 @@ class GehennomJourney:
         level, pos = position(obs)
         bag = inventory(obs)
         held = {kind(raw) for _, raw in bag}
+        if (
+            key in (ord("<"), ord(">"))
+            and self.tower is not None
+            and level in self.tower.tower_levels
+            and "book" not in held
+            and "amulet" not in held
+        ):
+            return True
         if key == ord("<") and "holder" in held and "amulet" not in held:
             if level[0] == 6:
                 from .artifact_loot import candle_count
@@ -510,6 +521,14 @@ class GehennomJourney:
         self.dialogue.observe_probe(level, msg)
         b = obs["blstats"]
         now = int(b[nh.NLE_BL_TIME])
+        if self.tower_jump and level != self.tower_jump[0]:
+            origin, stage = self.tower_jump
+            self.tower_jump = None
+            dest_stage = stage + level[1] - origin[1]
+            if self.tower is not None and level[0] == 1 and 1 <= dest_stage <= 3:
+                self.tower.tower_levels[level] = dest_stage
+                self.tower.teleported_inside.add(level)
+                self.tower.layouts.pop(level, None)
         if self.last_branch == 6 and level[0] == 1:
             self.tower_door = level, pos
         self.last_branch = level[0]
@@ -549,8 +568,18 @@ class GehennomJourney:
                     and not any(obs["misc"])
                     and (
                         int(b[nh.NLE_BL_CONDITION])
-                        & (nh.BL_MASK_TERMILL | nh.BL_MASK_FOODPOIS | nh.BL_MASK_SLIME)
+                        & (
+                            nh.BL_MASK_TERMILL
+                            | nh.BL_MASK_FOODPOIS
+                            | nh.BL_MASK_SLIME
+                            | nh.BL_MASK_STONE
+                        )
                         or int(b[nh.NLE_BL_HUNGER]) >= 3
+                        or critically_low_hp(
+                            int(b[nh.NLE_BL_HP]),
+                            int(b[nh.NLE_BL_HPMAX]),
+                            int(b[nh.NLE_BL_XP]),
+                        )
                     )
                 ):
                     self.prayed = now + 200
@@ -568,14 +597,81 @@ class GehennomJourney:
             answer = self.dialogue._next_prompt(obs)
             if answer is not None:
                 return answer
+        if self.tower is not None and (
+            self.tower.held_keys
+            or self.tower.boots_name
+            or self.tower.boots_pickup
+            or self.tower.pack.phase
+            or self.tower.ritual_keys.pending is not None
+        ):
+            return None
+        if msg.startswith("unknown direction:"):
+            return 27
         bag = inventory(obs)
         if not any("orb of fate" in v for _, v in bag) or not any(
             kind(v) == "bell" for _, v in bag
         ):
             return None
         held = {kind(v) for _, v in bag}
-        if "amulet" in held or {"book", "holder"} <= held:
+        complete = {"book", "holder"} <= held
+        if (
+            "amulet" in held
+            or complete
+            and not int(b[nh.NLE_BL_CONDITION])
+            & (
+                nh.BL_MASK_SLIME
+                | nh.BL_MASK_STONE
+                | nh.BL_MASK_TERMILL
+                | nh.BL_MASK_FOODPOIS
+            )
+            and (
+                self.tower is None
+                or "strange vibration" in msg
+                or "vibrating square here" in msg
+                or self.tower is not None
+                and (
+                    self.tower.sanctum is not None
+                    or self.tower.ritual_keys.ritual.squares.get(level) == pos
+                    or self.tower.invocation_search is not None
+                    and (
+                        self.tower.invocation_search.scrying
+                        or self.tower.invocation_search.orb_input
+                    )
+                )
+            )
+        ):
             return None
+        stage = None if self.tower is None else self.tower.tower_levels.get(level)
+        if (
+            not complete
+            and stage in (2, 3)
+            and not any(obs["misc"])
+            and now >= self.next_orb
+            and not int(b[nh.NLE_BL_CONDITION]) & (nh.BL_MASK_STUN | nh.BL_MASK_CONF)
+        ):
+            control = self.dialogue._item(bag, ["ring of teleport control"])
+            orb = self.dialogue._item(bag, ["orb of fate"])
+            if control and orb:
+                rings = [
+                    item for _, item in bag if "on left" in item or "on right" in item
+                ]
+                if dict(bag)[control] in rings:
+                    self.orb_prompt = [
+                        *map(ord, str(int(b[nh.NLE_BL_DEPTH]) - stage + 1)),
+                        13,
+                    ]
+                    self.tower_jump = level, stage
+                    self.next_orb = now + 100
+                    return self.dialogue.queue(
+                        nh.Command.INVOKE, (("what do you want to invoke",), orb)
+                    )
+                if len(rings) < 2:
+                    hand = "r" if any("on left" in s for s in rings) else "l"
+                    return self.dialogue.queue(
+                        nh.Command.PUTON,
+                        (("what do you want",), control),
+                        (("ring-finger", "which hand"), ord(hand)),
+                    )
         if (
             self.orcus_level is None
             and not int(b[nh.NLE_BL_CONDITION]) & nh.BL_MASK_HALLU
@@ -607,6 +703,35 @@ class GehennomJourney:
         lizard = self.dialogue._item(bag, ["lizard corpse", "lizard corpses"])
         if not any(obs["misc"]) and condition & nh.BL_MASK_STONE and lizard:
             return self.dialogue.queue(nh.Command.EAT, (("what do you want",), lizard))
+        if not any(obs["misc"]) and condition & nh.BL_MASK_STONE:
+            acid = self.dialogue._item(bag, ["potion of acid", "potions of acid"])
+            if acid:
+                return self.dialogue.queue(
+                    nh.Command.QUAFF, (("what do you want",), acid)
+                )
+            if level[0] == 1:
+                rescue = self._leave_for_prayer(obs, level, bag)
+                if rescue is not None:
+                    return rescue
+        if (
+            level[0] == 1
+            and "holder" in held
+            and level[1] >= 9
+            and not any(obs["misc"])
+            and int(b[nh.NLE_BL_HP]) * 5 < int(b[nh.NLE_BL_HPMAX])
+        ):
+            remedy = self.dialogue._item(bag, ["of full healing", "of extra healing"])
+            if remedy:
+                return self.dialogue.queue(
+                    nh.Command.QUAFF, (("what do you want",), remedy)
+                )
+            y, x = pos
+            nearby = obs["glyphs"][max(0, y - 2) : y + 3, max(0, x - 2) : x + 3].copy()
+            nearby[y - max(0, y - 2), x - max(0, x - 2)] = O
+            if np.any((nearby >= 0) & (nearby < nh.NUMMONS)):
+                rescue = self._leave_for_prayer(obs, level, bag)
+                if rescue is not None:
+                    return rescue
         if (
             not lizard
             and self.asked_lizard < now
@@ -897,6 +1022,8 @@ class GehennomJourney:
                 mon = int(obs["glyphs"][p])
                 if 0 <= mon < nh.NUMMONS and nh.permonst(mon).mname == "Juiblex":
                     return ord(key)
+        if complete:
+            return None
         if self.upward_probe is not None and level != self.upward_probe[0]:
             source, tile = self.upward_probe
             self.upward_probe = None

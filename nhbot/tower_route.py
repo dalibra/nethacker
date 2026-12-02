@@ -9,14 +9,12 @@ from scipy.ndimage import correlate
 
 if __package__:
     from .ritual_keys import RitualKeys
-    from .artifact_loot import ArtifactLoot, candle_count
-    from .travel_pack import TravelPack
+    from .artifact_loot import ArtifactLoot
     from .tower_layout import LANDMARKS, LAYOUT
     from .endgame import inventory, kind, position, text
 else:
     from ritual_keys import RitualKeys
-    from artifact_loot import ArtifactLoot, candle_count
-    from travel_pack import TravelPack
+    from artifact_loot import ArtifactLoot
     from tower_layout import LANDMARKS, LAYOUT
     from endgame import inventory, kind, position, text
 
@@ -81,19 +79,13 @@ class TowerRoute:
     def __init__(self):
         self.ritual_keys = RitualKeys()
         self.book_loot = ArtifactLoot()
-        self.pack = TravelPack()
-        self.cache_checked = set()
-        self.cache_attempts = {}
-        self.cache_tile = None
         self.last_boss = {}
         self.drop_goals = {}
         self.sanctum = None
         self.priest_angry = False
         self.priest_rays = 0
         self.priest_last_ray = -100
-        self.amulet_carrier = HIGH_PRIEST
-        self.horn_turn = -100
-        self.amulet_search_turn = -100
+        self.amulet_stolen = False
         self.tried_conflict = False
         self.tried_rise = False
         self.bell_regions = set()
@@ -121,7 +113,6 @@ class TowerRoute:
         self.blocked = {}
         self.prev_attempt = None
         self.stuck = 0
-        self.obstruction = {}
 
     def queue(self, first, *steps):
         self.held_keys = deque(steps)
@@ -135,9 +126,6 @@ class TowerRoute:
             and not obs["misc"][1]
         ):
             return ord(" ")
-        if "here" in msg and "eat" in msg and "[ynq]" in msg and self.held_keys:
-            # Eating starts with any corpse or food underfoot before it opens the inventory.
-            return ord("n")
         prompt, key = self.held_keys.popleft()
         if any(part in msg for part in prompt):
             return key
@@ -280,18 +268,13 @@ class TowerRoute:
         q = [(0, pos)]
         first, costs = {pos: None}, {pos: 0}
         turn = int(obs["blstats"][nh.NLE_BL_TIME])
-        steps = (
-            STEPS
-            if level != self.sanctum
-            else [(dy, dx, key) for (dy, dx), key in DIRECTIONS.items()]
-        )
         while q:
             cost, p = heappop(q)
             if cost != costs[p]:
                 continue
             if p == target:
                 break
-            for dy, dx, key in steps:
+            for dy, dx, key in STEPS:
                 n = (p[0] + dy, p[1] + dx)
                 if (
                     not (0 <= n[0] < Y and 1 <= n[1] < X)
@@ -301,20 +284,6 @@ class TowerRoute:
                 glyph = int(terrain[n])
                 raw = int(obs["glyphs"][n])
                 tile = hint.get(n)
-                if dy and dx:
-                    if any(
-                        hint.get(q) in ("+", "S", "?")
-                        or terrain[q] in (O + 13, O + 14, O + 15, O + 16)
-                        for q in (p, n)
-                    ):
-                        continue
-                    sides = ((p[0] + dy, p[1]), (p[0], p[1] + dx))
-                    if all(
-                        hint.get(side) not in (".", "\\")
-                        and not (O + 11 < terrain[side] < O + 32)
-                        for side in sides
-                    ):
-                        continue
                 if glyph == 0 and tile in ("}", "|", "-"):
                     glyph = O + (32 if tile == "}" else 1)
                 if O + 1 <= glyph <= O + 11 and tile in ("S", "?"):
@@ -348,8 +317,6 @@ class TowerRoute:
                         continue
                 else:
                     d = 1
-                if level == self.sanctum and n != target and 0 <= raw < nh.NUMMONS:
-                    d += 6
                 score = cost + d
                 if score >= costs.get(n, 1 << 30):
                     continue
@@ -365,23 +332,6 @@ class TowerRoute:
         if 0 <= visible_glyph < nh.NUMMONS and (
             flying or glyph not in {O + 32, O + 34, O + 41}
         ):
-            if (
-                level == self.sanctum
-                and self.drop_goals.get(level) is None
-                and visible_glyph not in (HIGH_PRIEST, WIZ)
-            ):
-                blocked = (level, pos, nxt)
-                attempts = self.obstruction.get(blocked, 0) + 1
-                self.obstruction[blocked] = attempts
-                if attempts >= 3:
-                    teleport = self._item(bag, ["wand of teleportation"])
-                    if teleport is not None:
-                        self.obstruction[blocked] = 0
-                        return self.queue(
-                            nh.Command.ZAP,
-                            (("what do you want",), teleport),
-                            (("direction",), ord(key)),
-                        )
             # An occupant obscures the old map feature; bumping attacks or asks before attacking a peaceful one.
             self.stuck = 0
             return ord(key)
@@ -485,10 +435,6 @@ class TowerRoute:
     def key(self, obs):
         level, pos = position(obs)
         message = text(obs["message"]).lower()
-        if self.pack.phase:
-            action = self.pack.key(obs)
-            if action is not None:
-                return action
         if (
             self.banished_liches
             and "what class of monsters do you wish to genocide?" in message
@@ -500,7 +446,6 @@ class TowerRoute:
         if level[0] == 1 and (
             level in self.ritual_keys.ritual.squares
             or "you feel a strange vibration" in message
-            or "there is a vibrating square here" in message
         ):
             ritual = self.ritual_keys.key(obs)
             if ritual is not None:
@@ -527,44 +472,16 @@ class TowerRoute:
             self.drop_goals[level] = self.last_boss[level]
         if (
             level == self.sanctum
-            and ("picks up" in message or "steals" in message)
+            and "wizard of yendor" in message
+            and "picks up" in message
             and "amulet of yendor" in message
         ):
-            carrier = next(
-                (
-                    i
-                    for i in range(nh.NUMMONS)
-                    if any(
-                        nh.permonst(i).mname.lower() + verb in message
-                        for verb in (" picks up", " steals")
-                    )
-                ),
-                None,
-            )
-            if carrier is not None:
-                self.amulet_carrier = carrier
-                self.drop_goals.pop(level, None)
-                self.priest_rays = 0
-        if (
-            level == self.sanctum
-            and self.priest_angry
-            and "detect the presence" in message
-        ):
-            locations = np.argwhere(
-                np.isin(obs["glyphs"], [nh.GLYPH_OBJ_OFF + 187, nh.GLYPH_OBJ_OFF + 188])
-            )
-            if len(locations):
-                self.drop_goals[level] = min(
-                    (tuple(map(int, p)) for p in locations),
-                    key=lambda p: distance(pos, p),
-                )
-        if level == self.sanctum and "for instructions type a '?'" in message:
-            return 27
+            self.amulet_stolen = True
+            self.drop_goals.pop(level, None)
+            self.priest_rays = 0
         at_drop = self.drop_goals.get(level) == pos
         layout = self.layouts.get(level)
         if at_drop or layout is not None and layout[0] == "wizard1":
-            if at_drop and level == self.sanctum:
-                self.book_loot.witnessed_amulets.add((level, pos))
             if at_drop:
                 self.book_loot.floor[level, pos] = (
                     "amulet"
@@ -663,10 +580,6 @@ class TowerRoute:
                 ),
                 None,
             )
-            if rise is None and not self.tried_rise:
-                action = self.pack.open(obs, "of gain level")
-                if action is not None:
-                    return action
             if rise is not None and not self.tried_rise:
                 self.tried_rise = True
                 return self.queue(nh.Command.QUAFF, (("what do you want",), rise))
@@ -690,7 +603,7 @@ class TowerRoute:
                     (("ring-finger", "which hand"), ord(hand)),
                 )
         b = obs["blstats"]
-        if int(b[nh.NLE_BL_HP]) * 2 < int(b[nh.NLE_BL_HPMAX]):
+        if int(b[nh.NLE_BL_HP]) * 3 < int(b[nh.NLE_BL_HPMAX]):
             heal = self._item(
                 bag,
                 [
@@ -702,13 +615,11 @@ class TowerRoute:
             )
             if heal:
                 return self.queue(nh.Command.QUAFF, (("what do you want",), heal))
-            action = self.pack.open(obs, "of full healing")
-            if action is not None:
-                return action
             return None
         glyphs = obs["glyphs"]
         priests = [
-            tuple(map(int, p)) for p in np.argwhere(glyphs == self.amulet_carrier)
+            tuple(map(int, p))
+            for p in np.argwhere(glyphs == (WIZ if self.amulet_stolen else HIGH_PRIEST))
         ]
         if self.priest_angry and priests:
             priest = min(priests, key=lambda p: distance(p, pos))
@@ -729,8 +640,6 @@ class TowerRoute:
                     for g in between
                 ):
                     self.priest_rays += 1
-                    self.priest_last_ray = int(b[nh.NLE_BL_TIME])
-                    self.drop_goals[level] = priest
                     return self.queue(
                         nh.Command.ZAP,
                         (("what do you want",), death),
@@ -744,25 +653,6 @@ class TowerRoute:
                 np.isin(glyphs, [nh.GLYPH_OBJ_OFF + 187, nh.GLYPH_OBJ_OFF + 188])
             )
         ]
-        if (
-            not grounds
-            and self.priest_angry
-            and self.priest_rays
-            and not priests
-            and level not in self.drop_goals
-        ):
-            turn = int(b[nh.NLE_BL_TIME])
-            if turn > self.amulet_search_turn + 15 and not int(
-                b[nh.NLE_BL_CONDITION]
-            ) & (nh.BL_MASK_CONF | nh.BL_MASK_HALLU | nh.BL_MASK_BLIND):
-                orb = self._item(bag, ["orb of fate", "crystal ball"])
-                if orb is not None:
-                    self.amulet_search_turn = turn
-                    return self.queue(
-                        nh.Command.APPLY,
-                        (("what do you want",), orb),
-                        (("what do you look",), ord('"')),
-                    )
         if level in self.drop_goals:
             grounds.append(self.drop_goals[level])
         targets = sorted(set(grounds), key=lambda p: distance(p, pos))
@@ -770,61 +660,6 @@ class TowerRoute:
             targets.extend(sorted(priests, key=lambda p: distance(pos, p)))
         targets.append(altar)
         for target in targets:
-            step = self._move(obs, terrain, level, pos, target, bag)
-            if step is not None:
-                return step
-        return None
-
-    def _vlad_candles(self, obs, level, pos, bag):
-        terrain = self._update(obs, level, pos)
-        layout = self._layout(level, pos, terrain)
-        if layout is None:
-            return None
-        top, left = layout[1]
-        niches = [(top + y, left + x) for y in (1, 9) for x in (3, 7, 11)]
-        if self.cache_tile is not None and self.pack.result == "checked":
-            self.cache_checked.add(self.cache_tile)
-            self.cache_tile = None
-            self.pack.result = None
-        if pos == self.cache_tile and self.pack.result == "locked":
-            key = self._item(bag, ["skeleton key", "lock pick"])
-            self.pack.result = None
-            if key:
-                return self.queue(
-                    nh.Command.APPLY,
-                    (("what do you want",), key),
-                    (("in what direction",), ord(".")),
-                    (("unlock", "pick its lock"), ord("y")),
-                )
-            self.cache_checked.add(pos)
-        for target in sorted(
-            (p for p in niches if p not in self.cache_checked),
-            key=lambda p: (distance(pos, p), p),
-        ):
-            if pos == target:
-                n = self.cache_attempts.get(pos, 0)
-                if n >= 4:
-                    self.cache_checked.add(pos)
-                    continue
-                lev = next(
-                    (
-                        (l, raw)
-                        for l, raw in bag
-                        if "levitation" in raw
-                        and (
-                            "on left" in raw or "on right" in raw or "being worn" in raw
-                        )
-                    ),
-                    None,
-                )
-                if lev:
-                    return self.queue(
-                        nh.Command.REMOVE if "ring" in lev[1] else nh.Command.TAKEOFF,
-                        (("what do you want",), lev[0]),
-                    )
-                self.cache_tile = pos
-                self.cache_attempts[pos] = n + 1
-                return self.pack.loot_candles()
             step = self._move(obs, terrain, level, pos, target, bag)
             if step is not None:
                 return step
@@ -844,51 +679,9 @@ class TowerRoute:
             return None
         if level[0] == 1 and level[1] < 9:
             return None
-        condition = int(b[nh.NLE_BL_CONDITION])
-        bag = inventory(obs)
-        if level == self.sanctum and np.any(
-            (obs["glyphs"] >= nh.GLYPH_SWALLOW_OFF)
-            & (obs["glyphs"] < nh.GLYPH_WARNING_OFF)
-        ):
-            displacement = self._item(bag, ["wand of teleportation"])
-            if displacement:
-                return self.queue(
-                    nh.Command.ZAP,
-                    (("what do you want",), displacement),
-                    (("direction",), ord("h")),
-                )
-            return ord("h")
-        if level == self.sanctum and condition & nh.BL_MASK_STONE:
-            lizard = self._item(bag, ["lizard corpse"])
-            if lizard is not None:
-                return self.queue(nh.Command.EAT, (("what do you want",), lizard))
-        if level == self.sanctum and int(b[nh.NLE_BL_HUNGER]) >= 3:
-            meal = self._item(bag, ["food ration", "cram ration", "lembas wafer"])
-            if meal is not None:
-                return self.queue(nh.Command.EAT, (("what do you want",), meal))
-        if level == self.sanctum and condition & (
-            nh.BL_MASK_BLIND
-            | nh.BL_MASK_CONF
-            | nh.BL_MASK_TERMILL
-            | nh.BL_MASK_FOODPOIS
-        ):
-            horn = self._item(bag, ["unicorn horn"])
-            turn = int(b[nh.NLE_BL_TIME])
-            if horn is not None and turn > self.horn_turn + 1:
-                self.horn_turn = turn
-                return self.queue(nh.Command.APPLY, (("what do you want",), horn))
-            if condition & (nh.BL_MASK_TERMILL | nh.BL_MASK_FOODPOIS):
-                heal = self._item(bag, ["of full healing"])
-                if heal is not None:
-                    return self.queue(nh.Command.QUAFF, (("what do you want",), heal))
-        if condition & (
-            nh.BL_MASK_STONE
-            | nh.BL_MASK_SLIME
-            | nh.BL_MASK_STRNGL
-            | nh.BL_MASK_FOODPOIS
-            | nh.BL_MASK_TERMILL
-        ):
+        if int(b[nh.NLE_BL_CONDITION]) & (1 | 2 | 4 | 8 | 16):
             return None
+        bag = inventory(obs)
         held = {kind(s) for _, s in bag}
         if (
             level == self.sanctum
@@ -917,8 +710,6 @@ class TowerRoute:
             terrain = self._update(obs, level, pos)
             layout = self._layout(level, pos, terrain)
             return self._sanctum_action(obs, terrain, layout, level, pos, bag, held)
-        if level == (6, 1) and "holder" in held and candle_count(bag) < 7:
-            return self._vlad_candles(obs, level, pos, bag)
         if (
             "amulet" in held
             or (level[0] == 1 and "book" in held)
@@ -934,7 +725,7 @@ class TowerRoute:
             self.last_boss[level] = min(bosses, key=lambda p: distance(pos, p))
         if bosses and boss == VLAD:
             self.was_vlad = True
-        if int(b[nh.NLE_BL_HP]) * 2 < int(b[nh.NLE_BL_HPMAX]):
+        if int(b[nh.NLE_BL_HP]) * 3 < int(b[nh.NLE_BL_HPMAX]):
             healing = self._item(
                 bag,
                 [

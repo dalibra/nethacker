@@ -6,17 +6,21 @@ PREFIX = {nh.WAND_CLASS: "wand", nh.RING_CLASS: "ring", nh.POTION_CLASS: "potion
           nh.SCROLL_CLASS: "scroll", nh.SPBOOK_CLASS: "spellbook"}
 
 
-def known_inventory(observation, driver):
+def known_inventory(observation, driver, remembered=None):
     agent = getattr(driver, '_agent', None)
     manager = getattr(getattr(agent, 'inventory', None), 'item_manager', None)
-    if manager is None or not manager.glyph_to_object:
+    live={} if manager is None else manager.glyph_to_object
+    if remembered is not None:
+        remembered.update(live)
+        live=remembered
+    if not live:
         return observation
     rows = None
     for i, (letter, glyph, category) in enumerate(zip(observation['inv_letters'], observation['inv_glyphs'],
                                                        observation['inv_oclasses'])):
         if not letter:
             continue
-        item = manager.glyph_to_object.get(int(glyph))
+        item = live.get(int(glyph))
         if item is None or not item.name:
             continue
         name = item.name.lower()

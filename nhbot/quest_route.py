@@ -118,6 +118,9 @@ class ValkyrieQuest:
 
     def wants_portal(self):
         a = self.agent
+        items = a.last_observation['inv_strs'].tobytes().lower()
+        if a.blstats.dungeon_number in (1, 6) and (b'silver bell' in items or b'bell of opening' in items):
+            return False
         return (a.character.role == Character.VALKYRIE and a.blstats.experience_level >= 14
                 and "bell" not in self.carry and a.blstats.time >= self.rejected_until
                 and self._main_target() is not None)
@@ -457,6 +460,84 @@ class ValkyrieQuest:
             return True
         return False
 
+    def _descend_by_scroll(self):
+        """With the quest assigned, a second controlled level teleport can go straight to the nemesis."""
+        from . import power_route
+        a = self.agent
+        level = a.current_level()
+        if (not self.assigned or level.level_number not in (2, 3) or not power_route.tc_active(a)
+                or a.character.prop.blind or a.character.prop.confusion or a.character.prop.stun
+                or a.blstats.time < getattr(self, '_next_scroll_descent', 0)):
+            return False
+        from .item import flatten_items
+        scroll = next((it for it in flatten_items(a.inventory.items) if '#questreturn' in (it.text or '').lower()), None)
+        if scroll is None:
+            return False
+        self._next_scroll_descent = a.blstats.time + 100
+        scroll = a.inventory.move_to_inventory(scroll)
+        letter = a.inventory.items.get_letter(scroll)
+        a.log('QUEST using the remaining cursed teleport scroll to reach Lord Surtur')
+        a._quest_branch_destination = 6
+        try:
+            with a.atom_operation():
+                a.step(A.Command.READ, iter(letter))
+        finally:
+            a._quest_branch_destination = None
+        return True
+
+    def _provisions_at_home(self):
+        """Check the Norn's ordinary chest for portable supplies on the trip out."""
+        a = self.agent
+        if getattr(self, '_home_chest_finished', False) or int(a.blstats.hunger_state) >= 4:
+            return False
+        p = self._home_xy(36, 10) or getattr(self, '_home_chest_pos', None)
+        if p is None:
+            chest_glyph = nh.GLYPH_OBJ_OFF + O.objects.index(O.from_name('chest'))
+            seen = np.argwhere(a.glyphs == chest_glyph)
+            norn = np.argwhere(a.glyphs == MON.from_name('Norn'))
+            if len(norn) == 1:
+                p = next((tuple(tile) for tile in seen if utils.adjacent(tuple(norn[0]), tuple(tile))), None)
+        if p is None or a.bfs()[p] < 0:
+            return False
+        self._home_chest_pos = p
+        now = int(a.blstats.time)
+        if not hasattr(self, '_home_chest_start'):
+            self._home_chest_start = now
+        if now - self._home_chest_start > 35:
+            self._home_chest_finished = True
+            return False
+        if (a.blstats.y, a.blstats.x) != p:
+            a.go_to(*p, max_steps=2)
+            return True
+        inv = a.inventory
+        inv.get_items_below_me()
+        chest = next((it for it in inv.items_below_me if it.is_unambiguous()
+                      and it.object.name in ('chest', 'large box')), None)
+        if chest is None or inv.items.free_slots() < 2:
+            self._home_chest_finished = True
+            return False
+        inv.check_container_content(chest)
+        if chest.content is not None and chest.content.locked:
+            from . import castle_treasury
+            state = getattr(self, '_home_chest_state', None)
+            if state is None:
+                state = self._home_chest_state = castle_treasury.TreasuryState(now, a.step_count)
+            if state.done:
+                self._home_chest_finished = True
+                return False
+            return castle_treasury._open(self.dive.castle, state, chest)
+        self._home_chest_finished = True
+        if chest.content is None:
+            return False
+        a.log(f'QUEST found supplies in the Norn chest: {[it.text for it in chest.content.items]}')
+        supplies = [it for it in chest.content.items if it.category in (
+            nh.FOOD_CLASS, nh.WAND_CLASS, nh.SCROLL_CLASS, nh.POTION_CLASS, nh.RING_CLASS, nh.AMULET_CLASS)
+            and not it.is_corpse()]
+        if not supplies:
+            return False
+        inv.use_container(chest, [], supplies[:inv.items.free_slots()])
+        return True
+
     def _return_shortcut(self):
         a = self.agent
         level = a.current_level()
@@ -489,16 +570,13 @@ class ValkyrieQuest:
         self.blocked_return = None
         letter = a.inventory.items.get_letter(orb)
 
-        def answers():
-            if 'want to invoke' in a.single_message:
-                yield letter
-                if 'To what level do you want to teleport?' in a.single_message:
-                    yield '1'
-                    yield '\r'
-
         a.log(f'QUEST invoking the Orb to return to the Norn from {key}')
-        with a.atom_operation():
-            a.step(A.Command.INVOKE, answers())
+        a._quest_branch_destination = 1
+        try:
+            with a.atom_operation():
+                a.step(A.Command.INVOKE, iter(letter))
+        finally:
+            a._quest_branch_destination = None
         return True
 
     def _break_return_boulder(self, stairs, dis):
@@ -527,6 +605,9 @@ class ValkyrieQuest:
         return False
 
     def plan(self):
+        from . import jf_config
+        if not jf_config.QUEST_KIT:
+            return False
         a = self.agent
         level = a.current_level()
         key = level.key()
@@ -549,6 +630,8 @@ class ValkyrieQuest:
             return True
 
         if key[1] == 1:
+            if self.thanked and {'bell', 'orb'} <= self.carry and self._provisions_at_home():
+                return True
             if self.thanked or (not self.assigned and a.blstats.experience_level < 14):
                 self.leaving_home = True
                 self.dive._task("return through Valkyrie portal")
@@ -568,6 +651,8 @@ class ValkyrieQuest:
             self.dive._task("return to the Norn")
             if not self._return_shortcut():
                 self._stairs("<")
+        elif self._descend_by_scroll():
+            self.dive._task("teleport to Lord Surtur")
         elif self._goal_loot():
             self.dive._task("retrieve quest treasures")
         else:

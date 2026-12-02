@@ -69,7 +69,7 @@ class ArtifactLoot:
         ):
             # Blind touch can leave the exact appearance unknown on a witnessed high priest's death pile.
             item = "amulet"
-        if item not in {"book", "holder", "amulet", "candles"}:
+        if item not in {"bell", "orb", "book", "holder", "amulet", "candles"}:
             return False
         if item == "candles" and candle_count(bag) >= 7:
             return False

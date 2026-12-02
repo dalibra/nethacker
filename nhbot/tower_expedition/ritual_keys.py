@@ -45,6 +45,7 @@ class RitualKeys:
                     "read": "what do you want to read",
                     "uncurse": "what do you want to read",
                     "dip": "what do you want to dip",
+                    "wield": "what do you want to wield",
                 }[verb]
                 if (
                     prompt in msg
@@ -57,7 +58,7 @@ class RitualKeys:
                 if verb == "attach" and "attach" in msg and "[yn" in msg:
                     self.phase = "complete"
                     return ord("y")
-                if verb == "dip" and "what do you want to dip into" in msg:
+                if verb == "dip" and "what do you want to dip" in msg and " into?" in msg:
                     self.phase = "complete"
                     return self.pending.second
                 if (
@@ -113,6 +114,7 @@ class RitualKeys:
             "read": nh.Command.READ,
             "uncurse": nh.Command.READ,
             "dip": nh.Command.DIP,
+            "wield": nh.Command.WIELD,
             "down": ord(">"),
         }.get(intent.verb)
         if command is None:

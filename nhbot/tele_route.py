@@ -222,9 +222,6 @@ def _wallwalker_ok(agent):
 
 def teleport_route_strategy(agent):
     def f():
-        if getattr(agent, '_quest_keep_wand_for_vlad', False):
-            yield False
-            return
         if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False) or \
                 (agent.character.prop.polymorph and not _wallwalker_ok(agent)):
             yield False
