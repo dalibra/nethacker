@@ -71,6 +71,8 @@ class Bot:
         return self._drivers[module_name]
 
     def reset(self, initial_observation):
+        self._entered_vlad_tower = False
+        self._vlad_tools = None
         self._valley_orb = None
         self._gehennom_journey = None
         self._ascent_route = None
@@ -100,12 +102,28 @@ class Bot:
         self._driver.reset(initial_observation)
 
     def act(self, observation):
+        if int(observation['blstats'][23]) == 6 and not self._entered_vlad_tower:
+            from nhbot.tower_expedition.artifact_loot import ArtifactLoot
+            from nhbot.tower_expedition.gehennom_journey import GehennomJourney
+            from nhbot.tower_expedition.tower_route import TowerRoute
+            self._entered_vlad_tower = True
+            self._artifact_loot = ArtifactLoot()
+            self._gehennom_journey = GehennomJourney()
+            self._tower_route = TowerRoute()
         if tuple(map(int, observation['blstats'][23:25])) == (1, 1):
             from nhbot.valley_orb import ValleyOrb
             import nle.nethack as nh
             if getattr(self, '_valley_orb', None) is None:
                 self._valley_orb = ValleyOrb()
             key = self._valley_orb.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        if int(observation['blstats'][23]) == 6:
+            from nhbot.vlad_tools import VladTools
+            import nle.nethack as nh
+            if getattr(self, '_vlad_tools', None) is None:
+                self._vlad_tools = VladTools()
+            key = self._vlad_tools.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
         if int(observation['blstats'][23]) in (1, 2, 6):
@@ -116,7 +134,7 @@ class Bot:
             key = self._artifact_loot.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
-        if (int(observation['blstats'][23]) == 1 and b'Orb of Fate' in observation['inv_strs'].tobytes()) or getattr(getattr(self, '_gehennom_journey', None), 'sick_escape', False):
+        if (int(observation['blstats'][23]) in (1, 6) and b'Orb of Fate' in observation['inv_strs'].tobytes()) or getattr(getattr(self, '_gehennom_journey', None), 'sick_escape', False):
             from nhbot.gehennom_journey import GehennomJourney
             import nle.nethack as nh
             if getattr(self, '_gehennom_journey', None) is None:
@@ -164,7 +182,12 @@ class Bot:
                 return actions.index(A.Command.ESC)
             self._probe = None
             self._start(observation, self._probe_ident)
-        return self._driver.act(observation)
+        action = self._driver.act(observation)
+        if self._entered_vlad_tower:
+            import nle.nethack as nh
+            if self._gehennom_journey.skip_legacy_descent(observation, int(nh.ACTIONS[action])):
+                return nh.ACTIONS.index(nh.Command.ESC)
+        return action
 
     def close(self):
         for driver in self._drivers.values():

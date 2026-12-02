@@ -60,6 +60,13 @@ def wish(agent):
                   if it.is_unambiguous() and it.shop_status == Item.NOT_SHOP}
     known = {item.name for item in identified}
     dive = agent.global_logic.dive
+    if agent.blstats.dungeon_number == 6 and 'Candelabrum of Invocation' not in known:
+        from .vlad_tools import PETRIFIER, POTIONS
+        if (agent.blstats.level_number <= 2 and agent.inventory.items.gloves is not None
+                and not any('trice corpse' in (it.text or '').lower() for it in agent.inventory.items)):
+            return PETRIFIER
+        if 'paralysis' not in known and not any('#holdvlad' in (it.text or '').lower() for it in agent.inventory.items):
+            return POTIONS
     if (dive.castle.castle_key == agent.current_level().key() and 'bell' not in dive.quest_route.carry
             and agent.blstats.experience_level < 14):
         agent._quest_castle_wanderer = True

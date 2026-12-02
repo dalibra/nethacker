@@ -1,8 +1,9 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-gehennom-expedition",
+  "name": "val-candelabrum-expedition",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@85da8c729c29c125797f4c2a0b060e0c67aa7a1a",
     "github.com/dalibra/nethacker@68731d509bbdbae25f69f4969a395a6d332a4669",
     "github.com/dalibra/nethacker@7ff122730f5feba86c29c755cb6ddccabc860459",
     "github.com/dalibra/nethacker@77843e1d398ffe5a4be7d310f04beff64c468684",

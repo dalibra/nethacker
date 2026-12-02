@@ -245,6 +245,8 @@ class FrontDoor:
     def ready_before_lift_trials(self):
         """A known way through the gate precedes quaffing unidentified potions on the Castle."""
         c = self.dive.castle
+        if self._returning_for_valley() and not self.agent.character.prop.polymorph:
+            return True
         need_treasury = {'bell', 'orb'} <= self.dive.quest_route.carry
         if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
                 (self._pos()[0] >= 57 and self.phase != 'wand') or \
@@ -690,11 +692,17 @@ class FrontDoor:
         self._mile('return', 'carrying the Bell and Orb to the Valley')
         if self._held() and self._held_escape():
             return True
-        if x >= 27 and (y <= 3 or y >= 13):
-            row = 3 if y <= 3 else 13
-            if pos != (32, row):
-                return self._go((32, row), 'from the chest tower to the throne-room door')
-            return self._walk_dir('s' if row == 3 else 'n', 'back into the throne room')
+        for name, (_, door, inner, _, room) in TOWERS.items():
+            if pos == inner or pos == door:
+                return self._walk_dir('e' if door[0] < 32 else 'w', f'out of the {name} chest tower')
+            if pos in room:
+                return self._go(inner, f'to the {name} tower exit')
+        if 7 < x < 55 and y in (3, 13):
+            if x != 32:
+                return self._walk_dir('e' if x < 32 else 'w', 'along the gallery to the throne-room door')
+            return self._walk_dir('s' if y == 3 else 'n', 'back into the throne room')
+        if x == 32 and y in (4, 12):
+            return self._walk_dir('s' if y == 4 else 'n', 'inside the throne room')
         if x < 0:
             # The west-side maze is diggable. First gain the courtyard's latitude
             # on this side of its moat, then pass straight east on dry ground.
