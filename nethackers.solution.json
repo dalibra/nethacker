@@ -1,11 +1,12 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-return",
+  "name": "val-equipped-descent",
   "root": ".",
   "parents": [
-    "github.com/dalibra/nethacker@28b1a881943fe3703db49234a60ffee71bef0048",
-    "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
+    "github.com/IlyaBolkisev/nethacker@baf1b1ca9ea4f5f0ef8187c19024d5d635c08738",
+    "github.com/dalibra/nethacker@a4f3daff9d0a077ec9fdd339266a1d46bf722d69",
     "github.com/tabt/nethacker@72dd9b522e45d91c4cfe28a534079ed9b90e2ea4",
+    "github.com/IlyaBolkisev/nethacker@5794a6911f54b4ffa3bb146e6a919196667249f6",
     "github.com/zarutskiysy/nethack@9c1cc902b6d9d88e6a14e0c9e5dc7494d9882bcd",
     "github.com/zarutskiysy/nethack@00cf417f05ec9c20846b848cd70243af67695c54",
     "github.com/zarutskiysy/nethack@14a3bbd871061d63bda57da6c82af91f46959d21",

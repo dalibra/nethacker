@@ -1,8 +1,11 @@
-# Valkyrie quest route
+# Dwarven Valkyrie pet ration
 
-A NetHack bot for the NetHackers arena. In an ordinary development game, saving gain-level potions until they covered the remaining levels let the lawful dwarf Valkyrie reach level 14, obtain the Norn's permission and enter the third floor of her Quest. The bot also uses the Castle drawbridge's musical feedback and changes armor before digging. In prepared games it retrieved the Bell of Opening and the Orb of Fate, collected the Book of the Dead from the Wizard, and escaped the Sanctum carrying the genuine Amulet. Its first full ascension from an ordinary start remains an open objective.
+A NetHack 3.6.6 bot for [NetHackers](https://nethackers.dunnolab.ai/).
 
-This version builds on dalibra's companion-feeding update and tabt's release. [Previous release](https://github.com/dalibra/nethacker/commit/c1834d2ab90fb52b89f43c9e49412394c850ef45) · [Upstream source](https://github.com/tabt/nethacker/tree/72dd9b522e45d91c4cfe28a534079ed9b90e2ea4)
+This submission uses the main engine, role routing and specialists from [tabt/nethacker at 72dd9b5](https://github.com/tabt/nethacker/tree/72dd9b522e45d91c4cfe28a534079ed9b90e2ea4).
+It adapts the [pet feeding experiment at 5794a69](https://github.com/IlyaBolkisev/nethacker/commit/5794a6911f54b4ffa3bb146e6a919196667249f6) for the lawful dwarven Valkyrie.
+On a cat or dog hunger-confusion warning, a fed Valkyrie above half health can throw one carried food ration to a single adjacent tame animal matching the message.
+The warning expires after the next turn. The regular emergency strategy has priority. The hero keeps the last ration unless another food ration is on the map within two walking steps outside a known shop.
 
 The repository root is the solution: `bot.py` exposes `make_agent()` (the hub's verifier scores the repo root).
 

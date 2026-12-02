@@ -255,8 +255,6 @@ class ItemManager:
     @functools.lru_cache(1024 * 1024)
     def parse_text(text, category=None, glyph=None):
         assert glyph is None or nh.glyph_is_normal_object(glyph), glyph
-        if 'candelabrum' in text.lower():
-            text = re.sub(r' \((?:no|[1-7]) candles?(?: attached|, lit)\)', '', text)
 
         if category is None and glyph is not None:
             category = ord(nh.objclass(nh.glyph_to_obj(glyph)).oc_class)
@@ -431,9 +429,7 @@ class ItemManager:
             else:
                 name = naming
 
-        if name.lower() in ('the orb of fate', 'orb of fate'):
-            name = 'crystal ball'
-        elif name == 'Excalibur':
+        if name == 'Excalibur':
             name = 'long sword'
             dmg_bonus = 5.5  # 1d10
             to_hit_bonus = 3  # 1d5

@@ -58,6 +58,8 @@ class Agent:
         self._last_pet_seen = 0
         self._last_pet_where = None    # (level key, turn, [(y, x), ...]) where the pet was last on screen
         self._pet_starving_until = -1  # PET_HUNGER_FIX: turn until which corpses on the floor are left to the pet
+        self._pet_ration_turn = -2
+        self._pet_ration_species = None
         self._corpse_debug_pos = None
         self._faint_msg_turn = None    # FAINT_MEASURE_FIX: turn of the screen that first showed a faint
         self._paralysis_end_turn = -10 ** 9   # STARVE_UNMEASURED_GAP: turn of the last 'You can move again'
@@ -468,12 +470,6 @@ class Agent:
     def update(self, observation, additional_action_iterator=None):
         self._observation = observation
         done = self.update_message_and_popup(observation)
-        self.global_logic.endgame.observe(observation, self.single_message)
-        if self.single_message and 'surtur' in self.single_message.lower():
-            self.global_logic.dive.quest_route.duel_message(self.single_message)
-        if (jf_config.QUEST_POISON or jf_config.QUEST_KIT) and hasattr(self, 'blstats'):
-            from .quest_food import note_message
-            note_message(self, self.single_message or '')
         # TC_ROUTE (power_route.py): TC prompts, the tengu intrinsic and read effects are learned before the prompt
         # handling below answers them
         power_route.note_message(self)
@@ -539,16 +535,9 @@ class Agent:
                 # level (bottom-1) when that is shallower. 50 is the top of the progress table (Dlvl 51 is not in
                 # it: harness wr2-unknown seeds 5 and 11 landed on 51 and scored only their Valley). ESC cancels the
                 # teleport, and a level teleporter is used up before it asks.
-                from .quest_kit import levelport_target
-                target = levelport_target(self)
+                self.log('LEVELPORT controlled level teleport: asking for level 50')
                 self._text_prompt_escapes += 1   # one answer per prompt; a re-ask falls back to ESC
-                if target is None:
-                    self.log('LEVELPORT no known destination advances the quest')
-                    self.step(A.Command.ESC)
-                else:
-                    self.log(f'LEVELPORT controlled level teleport: asking for level {target}')
-                    answer = str(target) + '\r'
-                    self.step(answer[0], iter(answer[1:]))
+                self.step('5', iter('0\r'))
                 return
             elif jf_config.GENOCIDE_POLICY and ('do you want to genocide' in self.single_message or
                                                 'class of monsters do you wish to genocide' in self.single_message):
@@ -601,7 +590,7 @@ class Agent:
             return
         self._teleport_prompt_escapes = 0
 
-        if not getattr(self, '_endgame_dialogue', False) and b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
+        if b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
             # a foocubus: don't let it put a (maybe cursed: levitation strands a dive) ring on us
             if 'Would you wear it for me?' in self.single_message:
                 self.type_text('n')
@@ -806,7 +795,6 @@ class Agent:
 
         level = self.current_level()
 
-        conservative = jf_config.QUEST_RATIONS and jf_config.QUEST_KIT and self.blstats.experience_level >= 12
         if not self.character.prop.hallu and mnames:
             old_mons = self._previous_glyphs.copy()
             old_mons[~utils.isin(self._previous_glyphs, G.MONS, G.INVISIBLE_MON)] = -1
@@ -823,27 +811,15 @@ class Agent:
                 monster_id = glyph - nh.GLYPH_MON_OFF
                 corpse_glyph = MON.body_from_name(mname)
                 recorded = []
-                disappeared = list(zip(*utils.isin(mons, [glyph]).nonzero()))
-                for y, x in disappeared:
-                    if conservative and len(disappeared) > 1 and self.glyphs[y, x] != corpse_glyph:
-                        continue
+                for y, x in zip(*utils.isin(mons, [glyph]).nonzero()):
                     # TODO: it works because level.items is updated in `inventory.check_items`
                     if all(map(lambda item: item.is_corpse() and item.monster_id != monster_id, level.items[y, x])):
-                        age = self.blstats.time
-                        if conservative:
-                            key = (int(y), int(x), monster_id)
-                            oldest, last = level.corpse_seen.get(key, (age, age))
-                            if age - last <= 400:
-                                age = min(age, oldest)
-                            level.corpse_seen[key] = (age, self.blstats.time)
-                        level.corpses_to_eat[y, x][monster_id] = age
+                        level.corpses_to_eat[y, x][monster_id] = self.blstats.time
                         recorded.append((int(y), int(x)))
                 # tour only: the dive's eating is dive-safety's (the first food arm's dives did worse)
-                if jf_config.CORPSE_TRACK and (not self.global_logic.dive.diving or
-                        any(k == level.key() and self.blstats.time - at <= 320
-                            for (k, _), at in getattr(self, '_lamp_altar_watch', {}).items())):
+                if jf_config.CORPSE_TRACK and not self.global_logic.dive.diving:
                     recorded += self._track_kill_positions(mname, level, recorded)
-                if jf_config.CORPSE_DEBUG or (getattr(self, '_late_water_bless_start', None) is not None and level.dungeon_number == 0 and self.blstats.time - self._late_water_bless_start <= 2000):
+                if jf_config.CORPSE_DEBUG:
                     was = [(int(y), int(x)) for y, x in zip(*utils.isin(self._previous_glyphs, [glyph]).nonzero())]
                     body = [(int(y), int(x)) for y, x in zip(*utils.isin(self.glyphs, [corpse_glyph]).nonzero())]
                     self.log(f'CORPSE kill {mname} recorded={recorded} was_at={was} bodies_now={body} '
@@ -856,21 +832,6 @@ class Agent:
         del level.corpses_to_eat[self.blstats.y, self.blstats.x]
 
         corpses = Counter((item for item in self.inventory.items_below_me if item.is_corpse()))
-        if conservative:
-            y, x = self.blstats.y, self.blstats.x
-            counts = Counter()
-            for item in corpses:
-                counts[item.monster_id] += item.count * corpses[item]
-            for mid, count in counts.items():
-                key = (y, x, mid)
-                known = old_possible_corpses[mid]
-                oldest, last = level.corpse_seen.get(key, (known, self.blstats.time))
-                if self.blstats.time - last <= 400:
-                    known = min(oldest, known)
-                level.corpse_seen[key] = (known, self.blstats.time)
-                if count == 1:
-                    level.corpses_to_eat[y, x][mid] = known
-            return
         for item, count in corpses.items():
             if count != 1:
                 continue
@@ -1071,12 +1032,6 @@ class Agent:
 
         mask = utils.isin(self.glyphs, G.FLOOR, G.STAIR_UP, G.STAIR_DOWN, G.DOOR_OPENED, G.TRAPS,
                           G.ALTAR, G.FOUNTAIN)
-        # The Valkyrie levels contain broad frozen lakes. Ice is ordinary walkable terrain;
-        # the water/lava pass below also handles previously seen ice that has melted.
-        if level.dungeon_number == Level.QUEST:
-            mask |= self.glyphs == SS.S_ice
-            if level.level_number >= 5:
-                mask |= utils.isin(self.glyphs, (SS.S_hodbridge, SS.S_vodbridge))
         level.walkable[mask] = True
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
@@ -1087,8 +1042,6 @@ class Agent:
 
         # trees (Monk quest home, some special levels) block movement like bars
         mask = utils.isin(self.glyphs, G.WALL, G.DOOR_CLOSED, G.BARS, G.TREE)
-        if level.dungeon_number == Level.QUEST and level.level_number >= 5:
-            mask |= utils.isin(self.glyphs, (SS.S_hcdbridge, SS.S_vcdbridge))
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
         level.walkable[mask] = False
@@ -1964,8 +1917,6 @@ class Agent:
         return True
 
     def zap(self, item, direction):
-        if jf_config.QUEST_KIT and item.is_unambiguous() and item.object.name == 'death':
-            self.log(f'QUEST KIT firing {item.text!r} toward {direction}')
         # astra: an empty wand prints "Nothing happens" without asking for a direction, and a blindly
         # queued direction key then becomes a move or a melee attack. Only answer the prompt if it's
         # there, and remember wands that turned out empty.
@@ -3151,9 +3102,7 @@ class Agent:
         # TODO: read intrinsics
         if self.character.race != Character.ORC and permonst.mflags1 & MON.M1_POIS != 0 and not starving and \
                 not poison_ok:
-            from .quest_food import enabled, can_risk
-            if not enabled(self) or (not getattr(self, '_quest_poison_res', False) and not can_risk(self, monster_id)):
-                return False
+            return False
 
         # TODO: read intrinsics
         if permonst.mflags1 & MON.M1_ACID != 0 and not starving:
@@ -3278,7 +3227,9 @@ class Agent:
             return False
         return weight + 2 * MON.permonst(monster_id + nh.GLYPH_MON_OFF).cwt <= self.character.carrying_capacity
 
-    _PET_EATS = re.compile(r"\b(?:kitten|housecat|large cat|little dog|dog|large dog|pony|horse|warhorse) (?:eats|devours) ")
+    _PET_EATS = re.compile(r"\b(?:kitten|housecat|large cat|little dog|dog|large dog|pony|horse|warhorse) eats ")
+    _PET_RATION_WARNING = re.compile(
+        r"\b(kitten|housecat|large cat|little dog|large dog|dog) is confused from hunger\b", re.I)
 
     def _note_pet_hunger(self):
         """PET_HUNGER_FIX: dogmove.c dog_hunger prints '<pet> is confused from hunger.' (only for a tame monster) once
@@ -3287,12 +3238,60 @@ class Agent:
         if bl is None:
             return
         msg = self.message or ''
+        if ' is confused from hunger' in self.single_message:
+            # A --More-- screen can carry the warning before we can act. Its turn is in the new observation.
+            turn = int(self._observation['blstats'][nh.NLE_BL_TIME])
+            warning = self._PET_RATION_WARNING.search(self.single_message)
+            if warning and turn != self._pet_ration_turn:
+                self._pet_ration_turn = turn
+                self._pet_ration_species = warning.group(1).lower()
         if 'is confused from hunger' in msg:
             if self._pet_starving_until < bl.time:
                 self.log('PET starving (confused from hunger): leaving the corpses to it')
             self._pet_starving_until = bl.time + jf_config.PET_HUNGER_TURNS
         elif self._pet_starving_until >= bl.time and self._PET_EATS.search(msg):
             self._pet_starving_until = -1
+
+    @Strategy.wrap
+    def feed_hungry_pet(self):
+        bl = self.blstats
+        if self._pet_ration_species is None or bl.time - self._pet_ration_turn not in (0, 1):
+            yield False
+            return
+        ch = self.character
+        if (ch.role, ch.race, ch.alignment, ch.gender) != (ch.VALKYRIE, ch.DWARF, ch.LAWFUL, ch.FEMALE) or \
+                ch.prop.blind or ch.prop.hallu or ch.prop.polymorph or any(self.last_observation['misc']) or \
+                bl.hunger_state > Hunger.NOT_HUNGRY or bl.hitpoints * 2 <= bl.max_hitpoints:
+            yield False
+            return
+        targets = [(y, x) for y, x in self.neighbors(bl.y, bl.x, shuffle=False)
+                   if MON.is_pet(self.glyphs[y, x]) and MON.permonst(self.glyphs[y, x]).mname == self._pet_ration_species]
+        if len(targets) != 1:
+            yield False
+            return
+        rations = [item for item in self.inventory.items
+                   if item.is_unambiguous() and item.object.name == 'food ration' and
+                   item.status != Item.CURSED and item.shop_status == Item.NOT_SHOP]
+        dog_food = next((i for i in self.inventory.items if i.is_unambiguous()
+                         and i.object.name in ('tripe ration', 'meatball', 'meat stick')
+                         and i.status != Item.CURSED and i.shop_status == Item.NOT_SHOP), None)
+        if not rations and dog_food is None:
+            yield False
+            return
+        ration = dog_food if dog_food is not None else rations[0]
+        if dog_food is None and sum(item.count for item in rations) == 1:
+            # Keep the hero's last ration unless a replacement is within two walking steps.
+            distance = self.bfs()
+            nearby = (distance >= 0) & (distance <= 2) & ~self.current_level().shop
+            if not np.any(nearby & np.isin(self.glyphs, ration.glyphs)):
+                yield False
+                return
+
+        yield True
+        direction = self.calc_direction(bl.y, bl.x, *targets[0])
+        self.log(f'PET feeding {self._pet_ration_species} {ration.object.name} {direction}')
+        self._pet_ration_species = None  # one throw even if --More-- repeats this turn's warning
+        self.fire(ration, direction)
 
     @utils.debug_log('eat_corpses_from_ground')
     @Strategy.wrap
