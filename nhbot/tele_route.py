@@ -122,6 +122,8 @@ def note_asked(agent, text):
 def _wand_source(agent):
     """The wish comes from a wand of wishing (an engrave-test or a zap just now, or one we know): >= 2 wishes. A
     throne, fountain or lamp gives one, and a ring of teleport control alone scores nothing."""
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        return False
     return wishing_wand(agent) is not None or \
         agent.step_count - getattr(agent, '_last_wand_use_step', -10 ** 9) <= 60
 
@@ -138,6 +140,9 @@ def _tc_known(agent):
 
 
 def route_wish(agent):
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        from . import quest_kit
+        return quest_kit.wish(agent)
     if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False):
         return None
     if _charging_wanted(agent):

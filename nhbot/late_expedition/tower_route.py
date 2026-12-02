@@ -106,8 +106,6 @@ class TowerRoute:
         self.landing = {}
         self.last = None
         self.was_vlad = False
-        self.vlad_depth = None
-        self.vlad_bolt_turn = -100
         self.paralysis_turn = -100
         self.ladder_wait = 0
         self.moats = {}
@@ -487,14 +485,6 @@ class TowerRoute:
     def key(self, obs):
         level, pos = position(obs)
         message = text(obs["message"]).lower()
-        if level == (6, 1) and "opulent throne here" in message and not self.was_vlad:
-            self.was_vlad = True
-            self.vlad_depth = 1
-        if level[0] == 6 and "vlad the impaler escapes" in message:
-            if "down the ladder" in message or "downstairs" in message:
-                self.vlad_depth = min(3, level[1] + 1)
-            elif "up the ladder" in message or "upstairs" in message:
-                self.vlad_depth = max(1, level[1] - 1)
         if self.pack.phase:
             action = self.pack.key(obs)
             if action is not None:
@@ -929,25 +919,11 @@ class TowerRoute:
             return self._sanctum_action(obs, terrain, layout, level, pos, bag, held)
         if level == (6, 1) and "holder" in held and candle_count(bag) < 7:
             return self._vlad_candles(obs, level, pos, bag)
-        if level[0] == 6 and "holder" in held:
-            terrain = self._update(obs, level, pos)
-            layout = self._layout(level, pos, terrain)
-            need_candles = candle_count(bag) < 7
-            feature = 25 if need_candles else 24 if level[1] == 3 else 26
-            exits = [tuple(map(int, p)) for p in np.argwhere(terrain == O + feature)]
-            if not exits and layout is not None:
-                name, (y0, x0), _ = layout
-                if feature in LANDMARKS[name]:
-                    lx, ly = LANDMARKS[name][feature]
-                    exits = [(y0 + ly, x0 + lx)]
-            if pos in exits:
-                return ord("<" if need_candles else ">")
-            for exit_tile in exits:
-                action = self._move(obs, terrain, level, pos, exit_tile, bag)
-                if action is not None:
-                    return action
-            return None
-        if "amulet" in held or (level[0] == 1 and "book" in held):
+        if (
+            "amulet" in held
+            or (level[0] == 1 and "book" in held)
+            or (level[0] == 6 and "holder" in held)
+        ):
             return None
         terrain = self._update(obs, level, pos)
         layout = self._layout(level, pos, terrain)
@@ -956,35 +932,8 @@ class TowerRoute:
         bosses = [tuple(map(int, p)) for p in np.argwhere(glyphs == boss)]
         if bosses:
             self.last_boss[level] = min(bosses, key=lambda p: distance(pos, p))
-        if (
-            bosses
-            and boss == VLAD
-            and "vlad the impaler escapes" not in text(obs["message"]).lower()
-        ):
+        if bosses and boss == VLAD:
             self.was_vlad = True
-            self.vlad_depth = level[1]
-        if level[0] == 6:
-            sword = self._item(bag, ["excalibur", "grayswandir"])
-            if sword and not any(
-                "weapon in hand" in raw and ("excalibur" in raw or "grayswandir" in raw)
-                for _, raw in bag
-            ):
-                return self.queue(nh.Command.WIELD, (("what do you want",), sword))
-        if (
-            level == (6, 1)
-            and self.was_vlad
-            and self.vlad_depth == 1
-            and layout is not None
-        ):
-            # An uninjured Vlad follows the hero. Injure him only after occupying
-            # his escape ladder, where he cannot instantly migrate to heal.
-            name, (y0, x0), _ = layout
-            lx, ly = LANDMARKS[name][26]
-            ladder = (y0 + ly, x0 + lx)
-            if pos != ladder:
-                retreat = self._move(obs, terrain, level, pos, ladder, bag)
-                if retreat is not None:
-                    return retreat
         if int(b[nh.NLE_BL_HP]) * 2 < int(b[nh.NLE_BL_HPMAX]):
             healing = self._item(
                 bag,
@@ -1000,21 +949,6 @@ class TowerRoute:
             return None
         for p in bosses:
             dy, dx = p[0] - pos[0], p[1] - pos[1]
-            if (
-                boss == VLAD
-                and max(abs(dy), abs(dx)) <= 4
-                and (dy == 0 or dx == 0 or abs(dy) == abs(dx))
-                and self._ray_safe(bag)
-            ):
-                bolt = self._item(bag, ["wand of lightning"])
-                if bolt and self.vlad_bolt_turn + 2 < int(b[nh.NLE_BL_TIME]):
-                    self.vlad_bolt_turn = int(b[nh.NLE_BL_TIME])
-                    delta = int(np.sign(dy)), int(np.sign(dx))
-                    return self.queue(
-                        nh.Command.ZAP,
-                        (("what do you want",), bolt),
-                        (("direction",), ord(DIRECTIONS[delta])),
-                    )
             if (
                 boss == VLAD
                 and max(abs(dy), abs(dx)) <= 3
@@ -1079,36 +1013,6 @@ class TowerRoute:
                 self.mapped.add(level)
                 return self.queue(nh.Command.READ, (("what do you want",), mapping))
         if level[0] == 6:
-            if self.was_vlad:
-                here = level[1]
-                pursue = self.vlad_depth or here
-                # A wounded covetous vampire heals on the downstairs. A reported
-                # escape names the next floor; stay there instead of climbing back.
-                descend = here <= pursue
-                feature = (24 if here == 3 else 26) if descend else 25
-                goals = [
-                    tuple(map(int, p)) for p in np.argwhere(terrain == O + feature)
-                ]
-                if not goals and layout is not None and feature in LANDMARKS[layout[0]]:
-                    name, (y0, x0), grid = layout
-                    lx, ly = LANDMARKS[name][feature]
-                    goals = [(y0 + ly, x0 + lx)]
-                if here != pursue and pos in goals:
-                    return ord(">" if descend else "<")
-                if here == pursue and pos in goals:
-                    for (dy, dx), char in DIRECTIONS.items():
-                        y, x = pos[0] + dy, pos[1] + dx
-                        if (
-                            0 <= y < glyphs.shape[0]
-                            and 0 < x < glyphs.shape[1]
-                            and 0 <= int(glyphs[y, x]) < nh.NUMMONS
-                        ):
-                            return ord(char)
-                    return ord(".")
-                for aim in goals:
-                    step = self._move(obs, terrain, level, pos, aim, bag)
-                    if step is not None:
-                        return step
             if level[1] == 1:
                 goals = [
                     tuple(map(int, p))

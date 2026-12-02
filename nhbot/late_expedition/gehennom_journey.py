@@ -164,12 +164,7 @@ class GehennomJourney:
         self.pass_cutoff = {}
         self.cursor_depth = None
         self.floor_horns = {}
-        self.asked_lizard = -1
         self.normal_descent = None
-        self.last_branch = None
-        self.tower_door = None
-        self.wizard_dig = None
-        self.wizard_hardfloor = set()
         self.backtrack = None
         self.recent_step = None
         self.food = {}
@@ -473,28 +468,62 @@ class GehennomJourney:
         )
 
     def skip_legacy_descent(self, obs, key):
-        level, pos = position(obs)
-        if key == ord("<") and (level,pos) == self.tower_door and any(kind(raw) == "holder" for _,raw in inventory(obs)):
-            return True
+        level, _ = position(obs)
         if key != ord(">") or level[0] != 1 or level[1] < 9:
             return False
         bag = inventory(obs)
-        return (
-            any("orb of fate" in raw for _, raw in bag)
-            and any(kind(raw) == "bell" for _, raw in bag)
-            and not any(kind(raw) in ("amulet", "holder", "book") for _, raw in bag)
-        )
+        return any("orb of fate" in raw for _,raw in bag) and any(kind(raw)=="bell" for _,raw in bag) and not any(kind(raw) in ("amulet","holder","book") for _,raw in bag)
+
+    def _avoid_mind_flayer(self, obs, level, pos, bag):
+        b = obs['blstats']
+        now = int(b[nh.NLE_BL_TIME])
+        if (level[0] != 1 or level[1] < 9 or any(obs['misc'])
+                or now < getattr(self, '_mind_retry', 0) or int(b[nh.NLE_BL_CONDITION]) & nh.BL_MASK_HALLU):
+            return None
+        names = {'master mind flayer', 'mind flayer'}
+        seen = []
+        for dy in range(-4,5):
+            for dx in range(-4,5):
+                y,x = pos[0]+dy,pos[1]+dx
+                if not (0<=y<obs['glyphs'].shape[0] and 0<x<obs['glyphs'].shape[1]):
+                    continue
+                glyph=int(obs['glyphs'][y,x])
+                if 0<=glyph<nh.NUMMONS and nh.permonst(glyph).mname in names:
+                    seen.append((max(abs(dy),abs(dx)),dy,dx))
+        msg = text(obs['message']).lower()
+        if not seen and 'tentacles suck you' not in msg and 'brain is eaten' not in msg:
+            return None
+        # A teleport beam carries no reflected damage. Death and sleep here have a worn reflecting shield.
+        goal = min(seen) if seen else None
+        if goal and goal[0] and (goal[1] == 0 or goal[2] == 0 or abs(goal[1]) == abs(goal[2])):
+            yy,xx=goal[1],goal[2]
+            ray=(0 if yy==0 else (1 if yy>0 else -1),0 if xx==0 else (1 if xx>0 else -1))
+            wand=self.dialogue._item(bag,['wand of teleportation','wand of death'])
+            reflect=any(('shield of reflection' in raw or 'polished silver shield' in raw
+                         or 'silver dragon scale mail' in raw or 'amulet of reflection' in raw)
+                        and ('being worn' in raw or 'worn)' in raw) for _,raw in bag)
+            if wand is not None and (reflect or not any(o==wand and 'death' in raw for o,raw in bag)):
+                self._mind_retry=now+1
+                return self.dialogue.queue(nh.Command.ZAP,(('what do you want',),wand),(('direction',),ord(DIRECTIONS[ray])))
+        orb=self.dialogue._item(bag,['orb of fate'])
+        if orb is not None and self.confirmed_control and now>=self.next_orb:
+            target = int(b[nh.NLE_BL_DEPTH]) + (1 if level[1]<13 else -3)
+            self.orb_prompt=[ord(c) for c in str(target)]+[13]
+            self.next_orb=now+215
+            self._mind_retry=now+5
+            return self.dialogue.queue(nh.Command.INVOKE,(('what do you want to invoke',),orb))
+        if goal and goal[0] and (goal[1] == 0 or goal[2] == 0 or abs(goal[1]) == abs(goal[2])):
+            wand=self.dialogue._item(bag,['wand of sleep','wand of cold','wand of lightning'])
+            if wand is not None and reflect:
+                self._mind_retry=now+3
+                return self.dialogue.queue(nh.Command.ZAP,(('what do you want',),wand),(('direction',),ord(DIRECTIONS[ray])))
+        return None
 
     def key(self, obs):
         level, pos = position(obs)
         msg = text(obs["message"]).lower()
         b = obs["blstats"]
         now = int(b[nh.NLE_BL_TIME])
-        if self.last_branch == 6 and level[0] == 1:
-            self.tower_door = level,pos
-        self.last_branch = level[0]
-        if self.wizard_dig and self.wizard_dig[0] == level and any(part in msg for part in ("too hard to dig", "too hard to tunnel", "here is too hard")):
-            self.wizard_hardfloor.add(level)
         if self.orb_prompt is not None:
             if self.dialogue.held_keys:
                 answer = self.dialogue._next_prompt(obs)
@@ -506,7 +535,7 @@ class GehennomJourney:
             if obs["misc"][2]:
                 return ord(" ")
             self.orb_prompt = None
-        if level[0] not in (1, 6):
+        if level[0] != 1:
             if self.sick_escape:
                 if self.dialogue.held_keys:
                     answer = self.dialogue._next_prompt(obs)
@@ -555,30 +584,10 @@ class GehennomJourney:
                 return ord(".")
             if not any(obs["misc"]):
                 self.fire_target = False
+        response = self._avoid_mind_flayer(obs,level,pos,bag)
+        if response is not None:
+            return response
         condition = int(b[nh.NLE_BL_CONDITION])
-        lizard = self.dialogue._item(bag, ["lizard corpse", "lizard corpses"])
-        if not any(obs["misc"]) and condition & nh.BL_MASK_STONE and lizard:
-            return self.dialogue.queue(nh.Command.EAT, (("what do you want",), lizard))
-        if (
-            not lizard
-            and self.asked_lizard < now
-            and not any(obs["misc"])
-            and re.search(r"you (?:see|feel) here (?:an? |one )lizard corpse[.!]", msg)
-        ):
-            self.asked_lizard = now + 5
-            return int(nh.Command.PICKUP)
-        if (
-            level[0] == 6
-            and not any(obs["misc"])
-            and condition
-            & (nh.BL_MASK_HALLU | nh.BL_MASK_CONF | nh.BL_MASK_STUN | nh.BL_MASK_BLIND)
-        ):
-            horn = self.dialogue._item(bag, ["unicorn horn"])
-            if horn and self.floor_horns.get(level, -1) < now:
-                self.floor_horns[level] = now
-                return self.dialogue.queue(
-                    nh.Command.APPLY, (("what do you want",), horn)
-                )
         fire = self.fire_traps.setdefault(level, set())
         if not condition & nh.BL_MASK_HALLU:
             fire.update(
@@ -828,27 +837,7 @@ class GehennomJourney:
             if self.backtrack == (level, pos):
                 return ord(">")
             self.backtrack = None
-        if level[0] == 1 and any(kind(raw)=="holder" for _,raw in bag) and 9 <= level[1] < 15 and not urgent and not len(visible):
-            terrain = self.dialogue._update(obs,level,pos)
-            g = obs["glyphs"]
-            neighbours = [(dy,dx,k) for (dy,dx),k in DIRECTIONS.items() if 0<=pos[0]+dy<g.shape[0] and 0<pos[1]+dx<g.shape[1]]
-            if (level,pos) == self.tower_door:
-                for dy,dx,key in neighbours:
-                    n = pos[0]+dy,pos[1]+dx
-                    if int(terrain[n])-O in (19,20,21,22) and int(g[n])>=nh.NUMMONS:
-                        return ord(key)
-            if terrain[pos] == O+24:
-                return ord(">")
-            if level not in self.wizard_hardfloor and (self.wizard_dig is None or self.wizard_dig[0] != level or now > self.wizard_dig[1]+2) and not any(0<=int(g[pos[0]+dy,pos[1]+dx])<nh.NUMMONS for dy,dx,k in neighbours) and not int(b[nh.NLE_BL_CONDITION]) & (nh.BL_MASK_LEV|nh.BL_MASK_CONF|nh.BL_MASK_STUN):
-                tool = self.dialogue._item(bag,["pick-axe", "dwarvish mattock"]) or self.dialogue._item(bag,["wand of digging"])
-                if tool:
-                    self.wizard_dig=level,now
-                    return self.dialogue.queue(nh.Command.ZAP if "wand" in dict(bag)[tool] else nh.Command.APPLY, (("what do you want",),tool), (("direction","dig"),ord(">")))
-        if (
-            level[0] == 1
-            and level[1] >= 9
-            and not any(kind(raw) == "holder" for _, raw in bag)
-        ):
+        if level[1] >= 9 and not any(kind(raw) == "holder" for _, raw in bag):
             return self._find_vlad_stairs(obs, level, pos, bag)
         return None
 

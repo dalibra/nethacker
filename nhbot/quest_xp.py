@@ -1,7 +1,7 @@
 """Train with a sink's resident incubus. Everything here is visible to a player."""
 from nle.nethack import actions as A
 import numpy as np
-from . import utils
+from . import jf_config, utils
 from .character import Character
 from .glyph import Hunger, MON, SS
 from .level import Level
@@ -27,6 +27,8 @@ class QuestTraining:
         self.exhausted = set()
 
     def stay(self):
+        if not jf_config.QUEST_KIT:
+            return False
         a = self.agent
         if a.character.role != Character.VALKYRIE or a.blstats.experience_level >= 14:
             return False
@@ -48,6 +50,8 @@ class QuestTraining:
         a.search(8)
 
     def survey(self):
+        if not jf_config.QUEST_KIT:
+            return False
         a = self.agent
         bl = a.blstats
         lv = a.current_level()
@@ -93,6 +97,9 @@ class QuestTraining:
 
     @Strategy.wrap
     def train(self):
+        if not jf_config.QUEST_KIT:
+            yield False
+            return
         first = self._one().strategy()
         if not next(first):
             yield False

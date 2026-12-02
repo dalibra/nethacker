@@ -5,6 +5,10 @@ from .strategy import Strategy
 
 @Strategy.wrap
 def strategy(agent):
+    from . import jf_config
+    if not jf_config.QUEST_KIT:
+        yield False
+        return
     controller = agent.global_logic.endgame
     obs = agent._observation
     intent = controller.plan(obs, agent.current_level().objects, agent.bfs)

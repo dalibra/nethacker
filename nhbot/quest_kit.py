@@ -21,116 +21,68 @@ WISH_HEALING = '3 blessed potions of full healing'
 WISH_CLOAK = 'blessed greased +2 cloak of magic resistance'
 WISH_RETURN = '2 cursed scrolls of teleportation named #questreturn'
 WISH_PROVISIONS = 'blessed horn of plenty'
-WISH_GUARDIAN = 'blessed figurine of an Archon'
-WISH_OPENING = 'blessed wand of opening'
-WISH_DEATH = 'blessed wand of death'
-OPENING_WAND = O.from_name('opening', nh.WAND_CLASS)
-DEATH_WAND = O.from_name('death', nh.WAND_CLASS)
 
 
 def levelport_target(agent):
     """Choose a destination for an actual level-teleport prompt from known quest progress."""
     if not jf_config.QUEST_KIT:
         return 50
+    expedition = getattr(agent, '_expedition_orb_target', None)
+    if expedition is not None:
+        return int(expedition)
     dive = agent.global_logic.dive
     if 'bell' not in dive.quest_route.carry:
         portal = dive.portal_level
         if getattr(agent, '_quest_withdrawing', False):
-            return int(portal[1]) if portal and agent.blstats.experience_level >= 14 else 4
+            return int(portal[1]) if portal else max(1, int(agent.blstats.depth) // 2)
         if (agent.blstats.experience_level >= 14 and portal is not None and portal[0] == 0
                 and agent.blstats.depth != portal[1]):
             return int(portal[1])
         return None
     from .endgame import kind
     carried = {kind(item.text or '') for item in flatten_items(agent.inventory.items)}
-    if getattr(agent, '_quest_crossing_medusa', False):
-        return int(agent.blstats.depth) + 1
     if (dive.castle.castle_key == agent.current_level().key() and dive.castle.given_up
             and {'bell', 'orb'} <= dive.quest_route.carry):
+        return int(agent.blstats.depth) + 1
+    if dive.in_valley() and {'bell', 'orb'} <= dive.quest_route.carry:
         return int(agent.blstats.depth) + 1
     if {'book', 'holder'} <= carried and agent.blstats.dungeon_number == 1:
         return 50
     return None
 
 
-def wish(agent):
+def _lamp_wish(agent):
     from . import power
 
     identified = {it.object for it in flatten_items(agent.inventory.items)
                   if it.is_unambiguous() and it.shop_status == Item.NOT_SHOP}
     known = {item.name for item in identified}
-    dive = agent.global_logic.dive
-    if agent.blstats.dungeon_number == 6 and 'Candelabrum of Invocation' not in known:
-        from .vlad_tools import PETRIFIER, POTIONS
-        if (agent.blstats.level_number <= 2 and agent.inventory.items.gloves is not None
-                and not any('trice corpse' in (it.text or '').lower() for it in agent.inventory.items)):
-            return PETRIFIER
-        if 'paralysis' not in known and not any('#holdvlad' in (it.text or '').lower() for it in agent.inventory.items):
-            return POTIONS
-    if (dive.castle.castle_key == agent.current_level().key() and 'bell' not in dive.quest_route.carry
-            and agent.blstats.experience_level < 14):
-        agent._quest_castle_wanderer = True
-        if not getattr(agent, '_quest_return_wished', False):
-            return WISH_RETURN
-    if getattr(agent, '_quest_castle_wanderer', False):
-        if (agent.blstats.hunger_state >= Hunger.HUNGRY and 'horn of plenty' not in known
-                and agent.carried_food_nutrition() < 150):
-            return WISH_PROVISIONS
-        if jf_config.QUEST_GUARDIAN and not getattr(agent, '_quest_guardian_wished', False):
-            return WISH_GUARDIAN
-        if agent.blstats.experience_level < 14 and any('excalibur' in (it.text or '').lower() for it in agent.inventory.items):
-            from . import quest_wraith
-            if jf_config.QUEST_CASTLE_TRAINING == 'wraiths' and not getattr(agent, '_quest_xp_scroll_wished', False):
-                return quest_wraith.WISH
-            if jf_config.QUEST_CASTLE_TRAINING == 'potions':
-                levels = sum(it.count for it in agent.inventory.items if it.is_unambiguous() and it.object == GAIN_LEVEL)
-                if levels + agent.blstats.experience_level < 14:
-                    return WISH_LEVEL
     if not known.intersection({'gray dragon scale mail', 'gray dragon scales', 'cloak of magic resistance'}):
         suit = agent.inventory.items.suit
         if suit is not None and suit.status == Item.CURSED:
+            if getattr(agent, 'wish_source', None) == 'lamp':
+                agent._lamp_cloak_until = agent.blstats.time + 80
             return WISH_CLOAK
         return power.WISH_GDSM
-    has_reflection = bool(known.intersection({'silver dragon scale mail', 'silver dragon scales',
-                                             'amulet of reflection', 'shield of reflection'}))
-    if not has_reflection and not jf_config.QUEST_DEFER_REFLECTION:
+    if not known.intersection({'silver dragon scale mail', 'silver dragon scales',
+                               'amulet of reflection', 'shield of reflection'}):
         return WISH_SHIELD
-    from .quest_castle_stock import choose
-    expedition = choose(agent, known)
-    if expedition is not None:
-        return expedition
     from . import tele_route
-    travel_wish = {'levitation': (power.WISH_LEV_RING, power.LEV_RING),
-                   'teleport control': (tele_route.WISH_TC_RING, tele_route.TC_RING),
-                   'death': (WISH_DEATH, DEATH_WAND)}.get(jf_config.QUEST_TRAVEL_WISH)
-    if travel_wish and travel_wish[1] not in identified:
-        return travel_wish[0]
+    travel_wish = {'levitation': power.WISH_LEV_RING,
+                   'teleport control': tele_route.WISH_TC_RING}.get(jf_config.QUEST_TRAVEL_WISH)
+    if travel_wish and O.from_name(jf_config.QUEST_TRAVEL_WISH, nh.RING_CLASS) not in identified:
+        return travel_wish
     if travel_wish is None and 'speed boots' not in known:
         return power.WISH_SPEED
     if agent.blstats.experience_level < 14:
         levels = sum(it.count for it in flatten_items(agent.inventory.items)
                      if it.is_unambiguous() and it.object == GAIN_LEVEL and it.status != Item.CURSED)
-        xp_scroll = getattr(agent, '_quest_xp_scroll_wished', False)
-        if jf_config.QUEST_WRAITH_PREP and not xp_scroll and agent.blstats.experience_level <= 11:
-            if dive.excalibur_candidate() is not None or any('excalibur' in (it.text or '').lower()
-                                                            for it in agent.inventory.items):
-                from .quest_wraith import WISH
-                return WISH
-        if (not jf_config.QUEST_WRAITH_PREP or not xp_scroll or jf_config.QUEST_WRAITH_PREP == 'levels') and (
-                levels + max(agent.blstats.experience_level, jf_config.QUEST_EXPECTED_LEVEL) < 14):
-            if not xp_scroll and agent.blstats.experience_level <= 11 and any(
+        if levels + agent.blstats.experience_level < 14:
+            if agent.blstats.experience_level <= 11 and any(
                     'excalibur' in (item.text or '').lower() for item in flatten_items(agent.inventory.items)):
                 from .quest_wraith import WISH
                 return WISH
             return WISH_LEVEL
-    if jf_config.QUEST_LAST_TRAVEL == 'teleport control' and tele_route.TC_RING not in identified:
-        return tele_route.WISH_TC_RING
-    if jf_config.QUEST_LAST_TRAVEL in ('opening', 'opening and death') and OPENING_WAND not in identified:
-        return WISH_OPENING
-    if jf_config.QUEST_LAST_TRAVEL in ('death', 'opening and death') and DEATH_WAND not in identified:
-        return WISH_DEATH
-    if not has_reflection:
-        return WISH_SHIELD
     if 'speed boots' not in known:
         return power.WISH_SPEED
     if power.LEV_RING not in identified:
@@ -143,13 +95,6 @@ def wish(agent):
 def keep(item):
     if item.shop_status != Item.NOT_SHOP:
         return False
-    if jf_config.QUEST_RATIONS:
-        from .quest_rations import known_horn
-        if known_horn(item):
-            return True
-        if item.is_unambiguous() and item.status != Item.CURSED and item.object.name in (
-                'unicorn horn', 'eucalyptus leaf', 'extra healing', 'full healing'):
-            return True
     if item.is_unambiguous() and item.object in (GAIN_LEVEL, WATER):
         return True
     if item.category == nh.SCROLL_CLASS:
@@ -171,118 +116,16 @@ def _bell(item):
     return BELL in item.objs or 'silver bell' in (item.text or '').lower()
 
 
+def _altar_quiet(agent, radius):
+    passive = {'floating eye', 'blue jelly', 'brown mold', 'yellow mold', 'red mold', 'green mold'}
+    b = agent.blstats
+    return all(mon.mname in passive or max(abs(y-b.y), abs(x-b.x)) > radius
+               for _, y, x, mon, _ in agent.get_visible_monsters())
+
+
 def _quiet(agent, radius=6):
     bl = agent.blstats
     return not any(max(abs(y - bl.y), abs(x - bl.x)) <= radius for _, y, x, *_ in agent.get_visible_monsters())
-
-
-@Strategy.wrap
-def summon_guardian(agent):
-    from .glyph import G
-
-    if not jf_config.QUEST_GUARDIAN or agent.character.prop.polymorph or agent.character.prop.hallu:
-        yield False
-        return
-    figurine = next((it for it in agent.inventory.items if 'figurine of an archon' in (it.text or '').lower()
-                     and it.status != Item.CURSED and it.shop_status == Item.NOT_SHOP), None)
-    if figurine is None or agent.blstats.time < getattr(agent, '_quest_guardian_retry', 0):
-        yield False
-        return
-    bl = agent.blstats
-    level = agent.current_level()
-    neighbors = [pos for pos in agent.neighbors(bl.y, bl.x, shuffle=False) if level.walkable[pos]
-                 and not level.shop[pos] and level.objects[pos] not in G.TRAPS
-                 and agent.glyphs[pos] not in G.MONS and agent.glyphs[pos] not in G.PETS]
-    if not neighbors:
-        yield False
-        return
-    yield True
-    agent._quest_guardian_retry = bl.time + 15
-    direction = agent.calc_direction(bl.y, bl.x, *neighbors[0])
-    with agent.atom_operation():
-        agent.step(A.Command.APPLY, iter(agent.inventory.items.get_letter(figurine)))
-        if 'direction' in agent.single_message.lower():
-            agent.direction(direction)
-    agent.log(f'QUEST KIT applied an Archon figurine: {agent.message!r}')
-
-
-@Strategy.wrap
-def castle_provisions(agent):
-    """Bring the wand away from the Castle while training for the role Quest."""
-    if not getattr(agent, '_quest_castle_wanderer', False):
-        yield False
-        return
-    from .glyph import MON
-    bl = agent.blstats
-    inv = agent.inventory
-    if bl.time >= getattr(agent, '_next_provision', 0) and bl.hunger_state >= Hunger.HUNGRY:
-        horn = next((it for it in inv.items if it.is_unambiguous() and it.object.name == 'horn of plenty'), None)
-        if horn is not None and '0:0' not in (horn.uses or '') and not getattr(agent, '_quest_horn_dry', False):
-            yield True
-            agent._next_provision = bl.time + 20
-            with agent.atom_operation():
-                agent.step(A.Command.APPLY, iter(inv.items.get_letter(horn)))
-            agent.log(f'QUEST KIT horn of plenty: {agent.message!r}')
-            agent._quest_horn_dry = 'nothing happens' in agent.message.lower()
-            return
-        food = [it for it in agent.edible_carried_food() if it.shop_status == Item.NOT_SHOP]
-        if not food and bl.hunger_state >= Hunger.WEAK:
-            food = [it for it in inv.items if it.is_corpse() and it.monster_id == MON.id_from_name('lizard')]
-        if food:
-            yield True
-            agent._next_provision = bl.time + 6
-            inv.eat(food[0])
-            return
-    dive = agent.global_logic.dive
-    scroll = next((it for it in inv.items if '#questreturn' in (it.text or '').lower()), None)
-    if (scroll is None or dive.castle.castle_key != agent.current_level().key() or 'bell' in dive.quest_route.carry
-            or bl.experience_level >= 14 or agent.character.prop.blind or bl.time < getattr(agent, '_quest_next_withdrawal', 0)):
-        yield False
-        return
-    yield True
-    agent._quest_next_withdrawal = bl.time + 500
-    agent._quest_withdrawing = True
-    try:
-        agent.log('QUEST KIT reading a cursed teleport scroll to leave the Castle with the wand')
-        with agent.atom_operation():
-            agent.step(A.Command.READ, iter(inv.items.get_letter(scroll)))
-    finally:
-        agent._quest_withdrawing = False
-
-
-@Strategy.wrap
-def leave_medusa(agent):
-    from . import power_route
-
-    dive = agent.global_logic.dive
-    bl = agent.blstats
-    if (not dive.on_medusa_level() or {'bell', 'orb'} - dive.quest_route.carry
-            or dive.turns_on_level() < 200 or bl.time < getattr(agent, '_quest_medusa_orb_retry', 0)
-            or agent.character.prop.confusion or agent.character.prop.stun or agent.character.prop.polymorph):
-        yield False
-        return
-    stairs = agent.current_level().get_stairs(down=True)
-    if stairs and any(agent.bfs()[pos] >= 0 for pos in stairs):
-        yield False
-        return
-    orb = next((it for it in agent.inventory.items if 'orb of fate' in (it.text or '').lower()), None)
-    if orb is None:
-        yield False
-        return
-    yield True
-    ring = power_route._tc_ring_to_wear(agent)
-    if ring is not None and not power_route.tc_active(agent):
-        agent._quest_medusa_orb_retry = bl.time + 13
-        power_route._put_on(agent, ring, 'control the Orb above the Castle')
-        return
-    agent._quest_medusa_orb_retry = bl.time + 420
-    agent._quest_crossing_medusa = True
-    try:
-        agent.log(f'QUEST KIT invoking the Orb from Medusa after {dive.turns_on_level()} turns on the island')
-        with agent.atom_operation():
-            agent.step(A.Command.INVOKE, iter(agent.inventory.items.get_letter(orb)))
-    finally:
-        agent._quest_crossing_medusa = False
 
 
 @Strategy.wrap
@@ -323,7 +166,7 @@ def leave_blocked_castle(agent):
 @Strategy.wrap
 def bless_water(agent):
     """Make holy water on a confirmed coaligned altar, then recover the stack."""
-    if not jf_config.QUEST_KIT:
+    if not jf_config.QUEST_KIT and not any(_lamp(i) for i in agent.inventory.items):
         yield False
         return
     bl = agent.blstats
@@ -338,21 +181,32 @@ def bless_water(agent):
         if water:
             inv.pickup(water)
         return
+    camp = getattr(agent, '_lamp_prayer_camp', None)
+    on_camped_altar = (camp is not None and camp[:2] == (level.key(), (bl.y, bl.x))
+                       and bl.time <= camp[2])
     if (not level.altars or bl.dungeon_number == 1 or agent.step_count < getattr(agent, '_quest_water_retry', 0)
-            or bl.time < 1000 or bl.hunger_state >= Hunger.HUNGRY or bl.hitpoints < .8 * bl.max_hitpoints):
+            or bl.time < 1000 or (bl.hunger_state >= Hunger.HUNGRY and not on_camped_altar)
+            or bl.hitpoints < .8 * bl.max_hitpoints):
         yield False
         return
     altars = [pos for pos, alignment in level.altars.items() if alignment == agent.character.alignment]
     water = [it for it in inv.items if it.shop_status == Item.NOT_SHOP
              and it.is_unambiguous() and it.object == WATER and not _holy(it)]
-    prepare_bell = bl.experience_level >= 12 and not any(_bell(it) and it.status == Item.BLESSED for it in inv.items)
+    prepare_bell = jf_config.QUEST_KIT and bl.experience_level >= 12 and not any(_bell(it) and it.status == Item.BLESSED for it in inv.items)
     if (not altars or not water or any(_holy(it) for it in inv.items)
             or not (prepare_bell or any(_lamp(it) and it.status != Item.BLESSED for it in inv.items))):
         yield False
         return
     prop = agent.character.prop
+    timer = getattr(agent, '_lamp_altar_ready', None)
+    confirmed = timer and timer[:2] == (level.key(), (bl.y, bl.x)) and timer[2] >= (agent.last_prayer_turn or 0)
+    delay = 0 if confirmed else 1200
+    if on_camped_altar and bl.hunger_state >= Hunger.WEAK and getattr(agent, 'prayer_model', None):
+        if agent.prayer_model.p_answered() >= .9:
+            delay = 0
     if (prop.blind or prop.confusion or prop.hallu or prop.stun or prop.polymorph or agent.prayer_failed
-            or not agent.is_safe_to_pray(1200) or not _quiet(agent, 9)):
+            or not agent.is_safe_to_pray(delay)
+            or not (_altar_quiet(agent, 6) if on_camped_altar else _quiet(agent, 9))):
         yield False
         return
     dis = agent.bfs()
@@ -438,22 +292,84 @@ def acquire_lamp(agent):
             return
 
 
+def _prepare_lone_lamp(agent):
+    b = agent.blstats
+    if b.depth >= 14:
+        return False
+    if getattr(agent, '_lamp_preparation_committed', False):
+        return True
+    inv = agent.inventory
+    lamps = [i for i in inv.items if _lamp(i) and i.shop_status == Item.NOT_SHOP and i.status != Item.CURSED]
+    if len(lamps) != 1:
+        return False
+    suit = inv.items.suit
+    stuck = (suit is not None and (suit.status == Item.CURSED or
+             (suit.modifier or 0) < 0 and not any(w in (suit.text or '') for w in ('uncursed', 'blessed'))))
+    weapon = inv.items.main_hand
+    eroded = weapon is not None and any(w in (weapon.text or '') for w in
+                ('thoroughly rusty', 'thoroughly corroded', 'thoroughly burnt', 'thoroughly rotted'))
+    # A known cursed or negatively enchanted suit makes unprepared scale mail unusable.
+    # When we already own water and a reachable coaligned altar, prepare the lamp first as well.
+    level = agent.current_level()
+    water = any(i.is_unambiguous() and i.object == WATER and i.shop_status == Item.NOT_SHOP for i in inv.items)
+    shrine = water and any(a == agent.character.alignment and 0 <= agent.bfs()[p] <= 12 for p, a in level.altars.items())
+    if stuck or shrine or eroded:
+        agent._lamp_preparation_committed = True
+    reserve = getattr(agent, '_lamp_preparation_committed', False)
+    if reserve and not getattr(agent, '_lamp_save_reported', False):
+        agent._lamp_save_reported = True
+        agent.log(f'LAMP SANCTUARY reserving a single lamp, suit={suit.text if suit else None!r}, weapon={weapon.text if weapon else None!r}, water={water}, nearby shrine={shrine}')
+    return reserve
+
+
+def _early_lamp_ground(agent):
+    b = agent.blstats
+    level = agent.current_level()
+    pos = b.y, b.x
+    prop = agent.character.prop
+    return (agent.character.role == agent.character.VALKYRIE and level.dungeon_number in (0, 2)
+            and 1 <= b.depth < 18 and b.experience_level >= 6 and b.hitpoints >= 60
+            and b.hitpoints * 10 >= b.max_hitpoints * 9 and b.armor_class <= 4
+            and b.hunger_state < Hunger.HUNGRY and not level.shop[pos] and not agent._on_altar()
+            and not (prop.blind or prop.confusion or prop.stun or prop.hallu or prop.polymorph)
+            and not agent.hands_welded() and agent.can_engrave() and _quiet(agent, 8) and not _prepare_lone_lamp(agent))
+
+
 @Strategy.wrap
 def use_resources(agent):
     from . import power_route
 
-    if not jf_config.QUEST_KIT:
+    if not jf_config.QUEST_KIT and agent.character.role != agent.character.VALKYRIE:
         yield False
         return
     bl = agent.blstats
+    inv = agent.inventory
+    pending = getattr(agent, '_lamp_restore', None)
+    if pending:
+        held = inv.items.main_hand
+        prior_letter, prior_glyph, lamp_letter = pending
+        agent._lamp_restore = None
+        if held is not None and inv.items.get_letter(held) == lamp_letter:
+            prior = next((i for i in inv.items if inv.items.get_letter(i) == prior_letter and prior_glyph in i.glyphs), None)
+            if prior is not None:
+                yield True
+                inv.wield(prior)
+                return
     if agent.step_count < getattr(agent, '_quest_kit_retry', 0) or agent.character.prop.polymorph:
         yield False
         return
     items = [it for it in agent.inventory.items if it.shop_status == Item.NOT_SHOP]
     lamps = [it for it in items if _lamp(it)]
+    lamp_letters = {inv.items.get_letter(i) for i in lamps}
+    paid = agent.__dict__.setdefault('_paid_lamps', set())
+    spent = agent.__dict__.setdefault('_spent_lamps', set())
+    paid.intersection_update(lamp_letters)
+    spent.intersection_update(lamp_letters)
     level_potions = [it for it in items if it.category == nh.POTION_CLASS and GAIN_LEVEL in it.objs
                      and set(it.objs) <= HIGH_PRICE_POTIONS and it.status != Item.CURSED]
     bell = next((it for it in items if _bell(it) and it.status != Item.BLESSED), None)
+    if not jf_config.QUEST_KIT:
+        level_potions, bell = [], None
     if not lamps and not level_potions and bell is None:
         yield False
         return
@@ -483,8 +399,26 @@ def use_resources(agent):
             agent.log(f'QUEST KIT drinking {it.text!r} at XL {bl.experience_level}')
             agent.inventory.quaff(it)
             return
+    suit = inv.items.suit
+    if lamps and suit is not None and suit.status == Item.CURSED and not agent.character.prop.blind:
+        scroll = next((it for it in items if it.category == nh.SCROLL_CLASS and it.is_unambiguous()
+                       and it.object.name == 'remove curse' and it.status in (Item.BLESSED, Item.UNCURSED)), None)
+        if scroll is not None:
+            yield True
+            agent._quest_kit_retry = agent.step_count + 10
+            agent.log(f'LAMP SANCTUARY reading identified {scroll.text!r} for the cursed suit')
+            with agent.atom_operation():
+                agent.step(A.Command.READ, iter(inv.items.get_letter(scroll)))
+            inv.items.update(force=True)
+            return
     holy = next((it for it in items if _holy(it)), None)
     if holy is not None:
+        needed = min((2 if i.status == Item.CURSED else int(i.status != Item.BLESSED) for i in lamps), default=0)
+        if (suit is not None and suit.status == Item.CURSED and lamps and sum(i.count for i in items if _holy(i)) > needed):
+            yield True
+            agent._quest_kit_retry = agent.step_count + 10
+            power_route._dip(agent, suit, holy, 'free cursed armor while retaining water for the lamp')
+            return
         if bell is not None:
             yield True
             agent._quest_kit_retry = agent.step_count + 20
@@ -498,25 +432,190 @@ def use_resources(agent):
             agent._quest_kit_retry = agent.step_count + 10
             power_route._dip(agent, lamp, holy, 'bless the lamp before releasing the djinni')
             return
-    # An oil lamp has the same appearance as a magic lamp. Eight ordinary rubs miss a charged
-    # magic lamp only (2/3)^8 of the time. A cursed lamp would weld itself into our hand.
+    # A lamp can be put down even when cursed (wield.c will_weld). Its djinni could be hostile.
     attempts = getattr(agent, '_quest_lamp_rubs', {})
     for it in lamps:
         letter = agent.inventory.items.get_letter(it)
         key = (letter, it.glyphs[0])
-        if attempts.get(key, 0) >= 8:
+        if letter in spent or attempts.get(key, 0) >= 8 or power_route.known_cursed(it):
             continue
-        if it.status != Item.BLESSED:
-            # Save an ordinary lamp for holy water while the hero can still reach the early shops.
-            if (bl.depth < 17 or bl.hitpoints < 65 or not power_route.buc_known(it)
-                    or power_route.known_cursed(it) or not _quiet(agent, 10)):
-                continue
+        early = it.status != Item.BLESSED and _early_lamp_ground(agent)
+        if it.status != Item.BLESSED and not early and (
+                bl.depth < 17 or bl.hitpoints < 65 or not power_route.buc_known(it) or not _quiet(agent, 10)):
+            continue
+        if not jf_config.QUEST_KIT and not (early or it.status == Item.BLESSED):
+            continue
         yield True
         agent._quest_lamp_rubs = attempts
-        attempts[key] = attempts.get(key, 0) + 1
-        agent._quest_kit_retry = agent.step_count + 3
-        with agent.atom_operation():
-            agent.step(A.Command.RUB, iter(letter))
-        agent.inventory.items.update(force=True)
+        agent._quest_kit_retry = agent.step_count + 4
+        if early and (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+            if not agent.engrave('Elbereth') or (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+                agent._quest_kit_retry = agent.step_count + 30
+                return
+        previous = agent.inventory.items.main_hand
+        previous_letter = agent.inventory.items.get_letter(previous) if previous is not None else None
+        if previous is not None and previous_letter != letter:
+            agent._lamp_restore = previous_letter, previous.glyphs[0], letter
+        origin = 'paid shop lamp' if letter in paid else 'carried lamp'
+        for _ in range(8 - attempts.get(key, 0)):
+            it = next((i for i in agent.inventory.items if _lamp(i) and i.shop_status == Item.NOT_SHOP
+                       and agent.inventory.items.get_letter(i) == letter), None)
+            if it is None or not _quiet(agent, 6) or agent.character.prop.hallu or agent.character.prop.confusion:
+                break
+            if early and (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+                break
+            attempts[key] = attempts.get(key, 0) + 1
+            mark = len(agent._message_history)
+            agent.log(f'FIELD LAMP rub {attempts[key]}/8 on {it.text!r}, {origin}, Elbereth={early}')
+            old_source = getattr(agent, 'wish_source', None)
+            agent.wish_source = 'lamp'
+            try:
+                with agent.atom_operation():
+                    agent.step(A.Command.RUB, iter(letter))
+            finally:
+                agent.wish_source = old_source
+            reply = ' '.join(dict.fromkeys(agent._message_history[mark:] + [agent.message]))
+            # The wish prompt echoes every typed prefix; keep the actual game result readable.
+            result = reply.split('For what do you wish?', 1)[0]
+            agent.log(f'FIELD LAMP result {result[:340]!r}')
+            agent.inventory.items.update(force=True)
+            if any(word in reply.lower() for word in ('puff of smoke', 'smell smoke')):
+                agent.log('FIELD LAMP charged magic lamp confirmed by its puff of smoke')
+            if any(word in reply.lower() for word in ('djinni', 'for an object', 'in your debt')):
+                spent.add(letter)
+                break
+            if 'welded' in reply.lower():
+                break
+        if previous_letter is not None and previous_letter != letter:
+            weapon = next((i for i in agent.inventory.items
+                           if agent.inventory.items.get_letter(i) == previous_letter
+                           and i.glyphs[0] == previous.glyphs[0]), None)
+            if weapon is not None and agent.inventory.items.main_hand is not weapon:
+                if agent.inventory.wield(weapon):
+                    agent.log(f'FIELD LAMP restored {weapon.text!r}')
+        agent._lamp_restore = None
+        if getattr(agent, '_lamp_cloak_until', -1) >= agent.blstats.time:
+            from . import lamp_sanctuary
+            lamp_sanctuary.equip_lamp_gift(agent).run()
         return
     yield False
+
+@Strategy.wrap
+def castle_provisions(agent):
+    """Bring the wand away from the Castle while training for the role Quest."""
+    if not getattr(agent, '_quest_castle_wanderer', False):
+        yield False
+        return
+    from .glyph import MON
+    bl = agent.blstats
+    inv = agent.inventory
+    if bl.time >= getattr(agent, '_next_provision', 0) and bl.hunger_state >= Hunger.HUNGRY:
+        horn = next((it for it in inv.items if it.is_unambiguous() and it.object.name == 'horn of plenty'), None)
+        if horn is not None and '0:0' not in (horn.uses or '') and not getattr(agent, '_quest_horn_dry', False):
+            yield True
+            agent._next_provision = bl.time + 20
+            with agent.atom_operation():
+                agent.step(A.Command.APPLY, iter(inv.items.get_letter(horn)))
+            agent.log(f'QUEST KIT horn of plenty: {agent.message!r}')
+            agent._quest_horn_dry = 'nothing happens' in agent.message.lower()
+            return
+        food = [it for it in agent.edible_carried_food() if it.shop_status == Item.NOT_SHOP]
+        if not food and bl.hunger_state >= Hunger.WEAK:
+            food = [it for it in inv.items if it.is_corpse() and it.monster_id == MON.id_from_name('lizard')]
+        if food:
+            yield True
+            agent._next_provision = bl.time + 6
+            inv.eat(food[0])
+            return
+    dive = agent.global_logic.dive
+    scroll = next((it for it in inv.items if '#questreturn' in (it.text or '').lower()), None)
+    if (scroll is None or dive.castle.castle_key != agent.current_level().key() or 'bell' in dive.quest_route.carry
+            or bl.experience_level >= 14 or agent.character.prop.blind or bl.time < getattr(agent, '_quest_next_withdrawal', 0)):
+        yield False
+        return
+    from . import power_route
+    ring = power_route._tc_ring_to_wear(agent)
+    if ring is not None and not power_route.tc_active(agent):
+        yield True
+        agent._quest_next_withdrawal = bl.time + 5
+        power_route._put_on(agent,ring,'choose the quest portal floor before reading the return scroll')
+        return
+    yield True
+    agent._quest_next_withdrawal = bl.time + 500
+    agent._quest_withdrawing = True
+    try:
+        agent.log('QUEST KIT reading a cursed teleport scroll to leave the Castle with the wand')
+        with agent.atom_operation():
+            agent.step(A.Command.READ, iter(inv.items.get_letter(scroll)))
+    finally:
+        agent._quest_withdrawing = False
+
+
+def wish(agent):
+    from . import power, power_route, tele_route
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        return _lamp_wish(agent)
+
+    identified = {it.object for it in flatten_items(agent.inventory.items)
+                  if it.is_unambiguous() and it.shop_status == Item.NOT_SHOP}
+    known = {item.name for item in identified}
+    dive = agent.global_logic.dive
+    # A proven wand before the Castle supplies training on ordinary levels and leaves the Castle treasury untouched.
+    if agent.blstats.dungeon_number == 0 and agent.blstats.depth < 18 and agent.blstats.experience_level < 14:
+        if 'teleport control' not in known and not power_route.tc_active(agent):
+            return tele_route.WISH_TC_RING
+        if 'horn of plenty' not in known and agent.carried_food_nutrition() < 900:
+            return WISH_PROVISIONS
+        agent._quest_castle_wanderer = True
+    if (dive.castle.castle_key == agent.current_level().key() and 'bell' not in dive.quest_route.carry
+            and agent.blstats.experience_level < 14):
+        agent._quest_castle_wanderer = True
+        from . import power_route, tele_route
+        if 'teleport control' not in known and not power_route.tc_active(agent):
+            return tele_route.WISH_TC_RING
+        if not getattr(agent, '_quest_return_wished', False):
+            return WISH_RETURN
+    if getattr(agent, '_quest_castle_wanderer', False):
+        if (agent.blstats.hunger_state >= Hunger.HUNGRY and 'horn of plenty' not in known
+                and agent.carried_food_nutrition() < 150):
+            return WISH_PROVISIONS
+        if agent.blstats.experience_level < 14 and any('excalibur' in (it.text or '').lower() for it in agent.inventory.items):
+            from . import quest_wraith
+            if not getattr(agent, '_quest_xp_scroll_wished', False):
+                return quest_wraith.WISH
+    if (agent.blstats.experience_level < 14 and getattr(agent, '_quest_xp_scroll_wished', False)
+            and not any(it.is_unambiguous() and it.object == GAIN_LEVEL for it in agent.inventory.items)
+            and not any('#questxp' in (it.text or '').lower() for it in agent.inventory.items)):
+        from . import quest_wraith
+        return WISH_LEVEL if agent.blstats.experience_level >= 12 else quest_wraith.WISH
+    if not known.intersection({'gray dragon scale mail', 'gray dragon scales', 'cloak of magic resistance'}):
+        suit = agent.inventory.items.suit
+        if suit is not None and suit.status == Item.CURSED:
+            return WISH_CLOAK
+        return power.WISH_GDSM
+    if not known.intersection({'silver dragon scale mail', 'silver dragon scales',
+                               'amulet of reflection', 'shield of reflection'}):
+        return WISH_SHIELD
+    from . import tele_route
+    travel_wish = {'levitation': power.WISH_LEV_RING,
+                   'teleport control': tele_route.WISH_TC_RING}.get(jf_config.QUEST_TRAVEL_WISH)
+    if travel_wish and O.from_name(jf_config.QUEST_TRAVEL_WISH, nh.RING_CLASS) not in identified:
+        return travel_wish
+    if travel_wish is None and 'speed boots' not in known:
+        return power.WISH_SPEED
+    if agent.blstats.experience_level < 14:
+        levels = sum(it.count for it in flatten_items(agent.inventory.items)
+                     if it.is_unambiguous() and it.object == GAIN_LEVEL and it.status != Item.CURSED)
+        if levels + agent.blstats.experience_level < 14:
+            if agent.blstats.experience_level <= 11 and any(
+                    'excalibur' in (item.text or '').lower() for item in flatten_items(agent.inventory.items)):
+                from .quest_wraith import WISH
+                return WISH
+            return WISH_LEVEL
+    if 'speed boots' not in known:
+        return power.WISH_SPEED
+    if power.LEV_RING not in identified:
+        return power.WISH_LEV_RING
+    if 'amulet of life saving' not in known:
+        return power.WISH_LS
+    return WISH_HEALING

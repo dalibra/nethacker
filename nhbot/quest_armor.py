@@ -62,6 +62,97 @@ def uncurse_method(agent, suit):
 
 
 @Strategy.wrap
+def avoid_lava(agent):
+    from .glyph import SS
+    bl = agent.blstats
+    prop = agent.character.prop
+    if (not jf_config.QUEST_KIT or bl.dungeon_number != 3 or not (prop.confusion or prop.stun or prop.hallu)
+            or agent.global_logic.dive.levitating()):
+        yield False
+        return
+    here = bl.y, bl.x
+    level = agent.current_level()
+    if not any(level.objects[tile] == SS.S_lava for tile in [here, *agent.neighbors(*here, shuffle=False)]):
+        yield False
+        return
+    dive = agent.global_logic.dive
+    horn = dive._deep_unihorn_item()
+    if horn is None and not (prop.confusion or prop.stun):
+        yield False
+        return
+    yield True
+    if horn is None:
+        agent.search()
+        return
+    agent.log(f'QUEST ARMOR applying {horn.text!r} beside lava')
+    with agent.atom_operation():
+        agent.step(A.Command.APPLY, iter(agent.inventory.items.get_letter(horn)))
+    if any(x.lower() in agent.message.lower() for x in dive._CURSED_UNIHORN):
+        dive._deep_bad_horns.add(horn.text)
+
+
+@Strategy.wrap
+def giant_hall(agent):
+    from .glyph import G
+    from .level import Level
+    from .quest_kit import _quiet
+
+    bl = agent.blstats
+    prop = agent.character.prop
+    if (not jf_config.QUEST_KIT or bl.dungeon_number != Level.QUEST or bl.level_number < 4
+            or prop.hallu or prop.blind or prop.stun or prop.confusion or prop.polymorph
+            or bl.time < getattr(agent, '_quest_hall_ray_retry', 0)):
+        yield False
+        return
+    guard = agent.global_logic.mino
+    cloak = agent.inventory.items.cloak
+    if not getattr(agent, '_quest_invis_tried', False) and not getattr(agent, '_cfp_invis', False):
+        wand = guard._wand(('make invisible',))[0]
+        if (wand is not None and not (cloak and 'mummy wrapping' in (cloak.text or '').lower())
+                and _quiet(agent, 3)):
+            yield True
+            agent._quest_invis_tried = True
+            agent.log(f'QUEST HALL turning invisible with {wand.text!r}')
+            agent.zap(wand, '.')
+            return
+    giants = [(int(y), int(x)) for _, y, x, mon, *_ in agent.get_visible_monsters()
+              if mon.mname in ('fire giant', 'Lord Surtur')]
+    if len(giants) < 2 and bl.hitpoints >= .75 * bl.max_hitpoints:
+        yield False
+        return
+    wand = guard._wand(('cold',))[0]
+    if wand is None:
+        yield False
+        return
+    rays = {}
+    level = agent.current_level()
+    for y, x in giants:
+        line = guard._line((0, y, x))
+        if line is None:
+            continue
+        direction, distance, (dy, dx) = line
+        if distance > 6 or agent.global_logic.known._line_hits_peaceful(dy, dx):
+            continue
+        tiles = (level.objects[bl.y+i*dy, bl.x+i*dx] for i in range(1, distance))
+        if any(t in G.WALL or t in G.DOOR_CLOSED for t in tiles):
+            continue
+        count, nearest = rays.get(direction, (0, distance))
+        rays[direction] = count + 1, min(nearest, distance)
+    if not rays:
+        yield False
+        return
+    direction = max(rays, key=lambda d: (rays[d][0], -rays[d][1]))
+    number, nearest = rays[direction]
+    if number == 1 and nearest > 3:
+        yield False
+        return
+    yield True
+    agent._quest_hall_ray_retry = bl.time + 2
+    agent.log(f'QUEST HALL cold ray against {number} giant(s), nearest at {nearest}')
+    agent.zap(wand, direction)
+
+
+@Strategy.wrap
 def equip(agent):
     from .quest_kit import _quiet
 
@@ -72,7 +163,7 @@ def equip(agent):
         yield False
         return
     inv = agent.inventory
-    if (bl.experience_level >= jf_config.QUEST_ENCHANT_XL and not agent.character.prop.blind
+    if (bl.experience_level >= 12 and not agent.character.prop.blind
             and not agent.character.prop.confusion):
         blade = next((i for i in inv.items if 'excalibur' in (i.text or '').lower()
                       and i.modifier is not None and -3 <= i.modifier <= 5), None)
@@ -91,7 +182,7 @@ def equip(agent):
             inv.items.update(force=True)
             return
     suit = inv.items.suit
-    remedy = uncurse_method(agent, suit)
+    remedy = uncurse_method(agent, suit) if bl.experience_level >= 12 else None
     if remedy:
         yield True
         how, item = remedy

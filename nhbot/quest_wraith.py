@@ -198,6 +198,36 @@ def _one(agent):
     visible = bool(wraiths) or (agent.glyphs == nh.GLYPH_MON_OFF + WRAITH).any()
     blade = agent.inventory.items.main_hand
     if active:
+        # Fight a wraith group from cover. On an engraving let adjacent enemies flee;
+        # leave before attacking again to preserve the hero's alignment.
+        standing = (agent.inventory.engraving_below_me or '').strip().lower() == 'elbereth'
+        close = [m for m in threats if max(abs(m[1]-pos[0]),abs(m[2]-pos[1])) <= 2]
+        hurt = bl.hitpoints * 100 < (88 if standing else 70) * bl.max_hitpoints
+        if close and hurt and level.dungeon_number == Level.DUNGEONS_OF_DOOM and not agent.character.prop.blind:
+            guards = ('wraith','rothe','giant bat','killer bee','giant ant','soldier ant','wolf','garter snake')
+            if all(m[3].mname in guards for m in close):
+                if standing and pos not in fresh:
+                    yield True
+                    agent.search(1)
+                    return
+                if not standing and agent.can_engrave() and not agent.in_pit() and bl.time >= getattr(agent,'_camp_engrave_time',0):
+                    yield True
+                    agent._camp_engrave_time = bl.time + 3
+                    agent._quest_wraith_site = (level.key(),bl.time+100)
+                    agent.log('QUEST XP engraving before the summoned group surrounds the hero')
+                    agent.engrave('Elbereth')
+                    return
+        if standing and close and pos not in fresh and not hurt:
+            available=[]
+            for tile in agent.neighbors(*pos,shuffle=False):
+                if agent.bfs()[tile]!=1 or agent.monster_tracker.monster_mask[tile] or level.objects[tile] not in G.FLOOR:
+                    continue
+                danger=sum(max(abs(m[1]-tile[0]),abs(m[2]-tile[1])) <= 1 for m in close)
+                available.append((danger, 0 if tile in fresh else 1, tile))
+            if available and min(available)[0]<=1:
+                yield True
+                agent.move(*min(available)[2])
+                return
         # Acquisition is conservative; do not put the pick-axe back on while the wraiths remain.
         if blade is None or 'excalibur' not in (blade.text or '').lower():
             sword = next((i for i in agent.inventory.items if 'excalibur' in (i.text or '').lower()),None)
@@ -216,7 +246,7 @@ def _one(agent):
         if nearby:
             # Vortices can cross six squares and blind on the first turn after reading.
             # Deal with them before the general escape tries to dig away from this site.
-            safe = [m for m in nearby if m[3].mname in ('dust vortex','fog cloud','air elemental','ice vortex','steam vortex','fire vortex','energy vortex','giant bat','raven')]
+            safe = [m for m in nearby if m[3].mname in ('dust vortex','fog cloud','air elemental','ice vortex','steam vortex','fire vortex','energy vortex','giant bat','raven','rothe','killer bee','soldier ant','fire ant','giant ant','wolf','garter snake')]
             if safe:
                 _, y, x, *_ = safe[0]
                 yield True
@@ -229,11 +259,6 @@ def _one(agent):
             agent.search()
             return
     if not visible and not fresh:
-        from . import jf_config
-        if jf_config.QUEST_WRAITH_PREP and (level.dungeon_number != Level.DUNGEONS_OF_DOOM
-                or not any('excalibur' in (it.text or '').lower() for it in agent.inventory.items)):
-            yield False
-            return
         if bl.experience_level < 6 or bl.hitpoints < 40 or bl.hitpoints * 3 < bl.max_hitpoints * 2:
             yield False
             return
@@ -244,11 +269,15 @@ def _one(agent):
             if bl.hunger_state >= Hunger.HUNGRY:
                 yield from _prepare_meal(agent).strategy()
                 return
-            if not active and not threats and (not jf_config.QUEST_WRAITH_PREP or reverse_genocide(agent)):
+            if not threats:
                 target=_alcove(agent)
                 if target is not None:
                     yield True
                     agent.log(f'QUEST XP moving to a sheltered summoning square {target}')
+                    # Keep this level while we move. Otherwise the interrupted dive
+                    # can resume between steps and carry us away from the alcove.
+                    agent._quest_wraith_site = (level.key(), bl.time + 65)
+                    agent._quest_wraith_last_seen = min(getattr(agent, '_quest_wraith_last_seen', bl.time - 12), bl.time - 12)
                     agent.go_to(*target,max_steps=4)
                     return
             if not ready(agent):
@@ -274,7 +303,7 @@ def _one(agent):
     threats = agent.get_visible_monsters()
     others = [m for m in threats if m[3].mname != 'wraith'
               and max(abs(m[1]-pos[0]),abs(m[2]-pos[1])) <= 3]
-    if others:
+    if others and not (active and all(m[3].mname in ('rothe','killer bee','soldier ant','fire ant','giant ant','wolf','garter snake') for m in others)):
         yield False
         return
     # Wraiths provide no nutrition and last one bite. The game still tests for choking
@@ -286,18 +315,38 @@ def _one(agent):
             if item.is_corpse() and item.monster_id == WRAITH:
                 yield True
                 agent.log(f'QUEST XP eating {item.text!r} at XL {bl.experience_level}')
-                level.corpses_to_eat[pos].pop(WRAITH,None)
-                kills.pop((level.key(),pos),None)
                 agent.inventory.eat(item)
+                if agent.blstats.experience_level > bl.experience_level:
+                    level.corpses_to_eat[pos].pop(WRAITH,None)
+                    kills.pop((level.key(),pos),None)
+                elif (agent.blstats.y,agent.blstats.x)==pos and any(i.is_corpse() and i.monster_id==WRAITH
+                                                                        for i in agent.inventory.get_items_below_me()):
+                    level.corpses_to_eat[pos][WRAITH]=fresh[pos]
+                else:
+                    level.corpses_to_eat[pos].pop(WRAITH,None)
+                    kills.pop((level.key(),pos),None)
                 return
         level.corpses_to_eat[pos].pop(WRAITH,None)
         del fresh[pos]
     if fresh:
         dis = agent.bfs()
         paths = sorted((dis[p],p) for p in fresh if 0 < dis[p] <= 14)
-        if paths:
+        for _, destination in paths:
+            route = agent.path(*pos, *destination, dis=dis)
+            if len(route) < 2:
+                continue
+            step = tuple(route[1])
+            if agent.monster_tracker.monster_mask[step]:
+                if any((m[1], m[2]) == step and m[3].mname == 'wraith' for m in threats):
+                    yield True
+                    agent.melee_attack(*step)
+                    if 'destroy the wraith' in agent.message.lower():
+                        kills[level.key(), step] = bl.time
+                        agent._quest_wraith_kills = kills
+                    return
+                continue
             yield True
-            agent.go_to(*paths[0][1],max_steps=4)
+            agent.move(*step)
             return
     if visible and (ready(agent) or active):
         foes = [m for m in threats if m[3].mname == 'wraith']

@@ -1,12 +1,8 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-candelabrum-expedition",
+  "name": "val-fountain-vlad",
   "root": ".",
   "parents": [
-    "github.com/dalibra/nethacker@85da8c729c29c125797f4c2a0b060e0c67aa7a1a",
-    "github.com/dalibra/nethacker@68731d509bbdbae25f69f4969a395a6d332a4669",
-    "github.com/dalibra/nethacker@7ff122730f5feba86c29c755cb6ddccabc860459",
-    "github.com/dalibra/nethacker@77843e1d398ffe5a4be7d310f04beff64c468684",
     "github.com/dalibra/nethacker@9f7d9298a38337375f86b2604b6a5e22e6c6cd85",
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
     "github.com/tabt/nethacker@72dd9b522e45d91c4cfe28a534079ed9b90e2ea4",

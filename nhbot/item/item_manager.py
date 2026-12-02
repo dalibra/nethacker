@@ -262,6 +262,14 @@ class ItemManager:
 
         assert category not in [nh.RANDOM_CLASS]
 
+        # objnam.c corpse_xname puts personal names before the BUC and partly-eaten adjectives.
+        if "'" in text and 'corpse' in text:
+            possessive = re.match(r"^(?:the )?([A-Za-z][A-Za-z -]*?)(?:'s|') "
+                                  r"((?:(?:cursed|uncursed|blessed|partly eaten) )*)corpse(?=$| \()", text)
+            if possessive:
+                owner, adjectives = possessive.groups()
+                text = 'the ' + adjectives + owner + ' corpse' + text[possessive.end():]
+
         matches = re.findall(
             r'^(a|an|the|\d+)'
             r'( empty)?'

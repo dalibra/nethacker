@@ -194,7 +194,7 @@ def _read_status(agent, rd):
     if rd is None:
         return None
     if '#questxp' in rd['text'].lower():
-        return _buc(rd['text']) or 'cursed'
+        return 'cursed'
     st = state(agent)
     proven = st.proven.get(rd['letter'])
     if proven is not None and proven[1] == rd['glyph']:
