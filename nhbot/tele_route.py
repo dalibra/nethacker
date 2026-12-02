@@ -122,6 +122,8 @@ def note_asked(agent, text):
 def _wand_source(agent):
     """The wish comes from a wand of wishing (an engrave-test or a zap just now, or one we know): >= 2 wishes. A
     throne, fountain or lamp gives one, and a ring of teleport control alone scores nothing."""
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        return False
     return wishing_wand(agent) is not None or \
         agent.step_count - getattr(agent, '_last_wand_use_step', -10 ** 9) <= 60
 
@@ -138,10 +140,16 @@ def _tc_known(agent):
 
 
 def route_wish(agent):
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        from . import quest_kit
+        return quest_kit.wish(agent)
     if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False):
         return None
     if _charging_wanted(agent):
         return WISH_CHARGING
+    if jf_config.QUEST_KIT:
+        from . import quest_kit
+        return quest_kit.wish(agent)
     if not _tc_known(agent):
         # the ring is worth a wish when more wishes follow (a wand: the scrolls come next) -- and with TC_ROUTE even
         # a single one (fountain demon, throne, lamp): 9 of 12 revealed castle kits carry teleport scrolls, 1 in 8
@@ -214,13 +222,16 @@ def _wallwalker_ok(agent):
 
 def teleport_route_strategy(agent):
     def f():
+        if getattr(agent, '_quest_keep_wand_for_vlad', False):
+            yield False
+            return
         if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False) or \
                 (agent.character.prop.polymorph and not _wallwalker_ok(agent)):
             yield False
             return
         bl = agent.blstats
-        ring = tc_ring(agent)
-        scrolls = tele_scrolls(agent)
+        ring = None if jf_config.QUEST_KIT else tc_ring(agent)
+        scrolls = None if jf_config.QUEST_KIT else tele_scrolls(agent)
         wand = wishing_wand(agent)
         if ring is None and scrolls is None and wand is None:
             yield False
