@@ -3,9 +3,9 @@
 from nle import nethack as nh
 
 if __package__:
-    from .endgame import Endgame, position, text
+    from .endgame import Endgame, inventory, kind, position, text
 else:
-    from endgame import Endgame, position, text
+    from endgame import Endgame, inventory, kind, position, text
 
 
 class RitualKeys:
@@ -14,6 +14,8 @@ class RitualKeys:
         self.pending = None
         self.active = None
         self.phase = None
+        self.peaceful = {}
+        self.blocker = None
 
     def key(self, obs):
         level, pos = position(obs)
@@ -26,6 +28,11 @@ class RitualKeys:
             self.active = None
             self.pending = None
             self.phase = None
+        turn = int(obs["blstats"][nh.NLE_BL_TIME])
+        if self.blocker and "really attack" in msg:
+            self.peaceful[self.blocker] = turn + 50
+            self.blocker = None
+            return ord("n")
         if self.active is not None and obs["misc"][2]:
             return ord(" ")
         if self.pending is not None:
@@ -68,6 +75,35 @@ class RitualKeys:
         ):
             return None
         intent = self.ritual.plan(obs)
+        if (intent and intent.verb in ("ring", "read")) or (
+            intent is None and self.active == here
+        ):
+            # Reading the Book takes several consecutive turns; a monster's attack cancels the occupation.
+            glyphs = obs["glyphs"]
+            motions = (
+                (-1, 0, "k"),
+                (0, -1, "h"),
+                (0, 1, "l"),
+                (1, 0, "j"),
+                (-1, -1, "y"),
+                (-1, 1, "u"),
+                (1, -1, "b"),
+                (1, 1, "n"),
+            )
+            for dy, dx, key in motions:
+                target = (pos[0] + dy, pos[1] + dx)
+                if not (
+                    0 <= target[0] < glyphs.shape[0] and 0 < target[1] < glyphs.shape[1]
+                ):
+                    continue
+                if (
+                    0 <= int(glyphs[target]) < nh.NUMMONS
+                    and self.peaceful.get((level, target), -1) < turn
+                ):
+                    self.blocker = (level, target)
+                    return ord(key)
+            if intent is None and any(kind(raw) == "book" for _, raw in inventory(obs)):
+                return ord(".")
         if intent is None:
             return None
         command = {

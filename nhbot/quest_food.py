@@ -1,4 +1,4 @@
-"""Acquire poison resistance from a recently observed kill."""
+"""Use a fresh, safe corpse to acquire a missing resistance before the late game."""
 
 from . import jf_config
 from .glyph import Hunger, MON
@@ -6,18 +6,34 @@ from .strategy import Strategy
 
 
 # Each source conveys poison resistance and has no petrification, sickness or polymorph effect.
-SOURCES = frozenset(MON.id_from_name(name) for name in (
+POISON = frozenset(MON.id_from_name(name) for name in (
     'killer bee', 'soldier ant', 'giant beetle', 'queen bee', 'quivering blob',
     'centipede', 'cave spider', 'giant spider', 'scorpion',
     'golden naga hatchling', 'guardian naga hatchling', 'snake', 'water moccasin', 'pit viper', 'cobra',
 ))
+FIRE = frozenset(MON.id_from_name(name) for name in (
+    'fire ant', 'fire giant', 'hell hound pup', 'hell hound', 'red mold', 'red dragon',
+))
+SLEEP = frozenset(MON.id_from_name(name) for name in (
+    'Woodland-elf', 'Green-elf', 'Grey-elf', 'elf-lord', 'Elvenking', 'orange dragon',
+))
+
+
+def enabled(agent):
+    return jf_config.QUEST_POISON or (jf_config.QUEST_KIT and agent.blstats.experience_level >= jf_config.QUEST_FOOD_XL)
 
 
 def note_message(agent, msg):
-    if not jf_config.QUEST_POISON:
+    if not enabled(agent):
         return
     if 'You feel a little sick!' in msg:
         agent._quest_poison_res = False
+    elif 'You feel warmer.' in msg:
+        agent._quest_fire_res = False
+    elif 'You feel a momentary chill.' in msg:
+        agent._quest_fire_res = True
+    elif 'You feel wide awake.' in msg:
+        agent._quest_sleep_res = True
     elif 'You feel healthy.' in msg or 'You feel especially healthy.' in msg:
         if agent.blstats.time <= getattr(agent, '_quest_poison_meal_until', -1):
             agent._quest_poison_res = True
@@ -26,8 +42,19 @@ def note_message(agent, msg):
 
 def can_risk(agent, monster_id):
     bl = agent.blstats
-    return (monster_id in SOURCES and bl.hitpoints >= 52 and bl.hitpoints >= .8 * bl.max_hitpoints
+    return (monster_id in POISON and bl.hitpoints >= 52 and bl.hitpoints >= .8 * bl.max_hitpoints
             and bl.strength >= 13 and not agent.character.prop.polymorph)
+
+
+def benefit(agent, mid):
+    if mid in POISON and not getattr(agent, '_quest_poison_res', False):
+        return 'poison'
+    if jf_config.QUEST_KIT and agent.blstats.experience_level >= jf_config.QUEST_FOOD_XL:
+        if mid in FIRE and not getattr(agent, '_quest_fire_res', False):
+            return 'fire'
+        if mid in SLEEP and not getattr(agent, '_quest_sleep_res', False):
+            return 'sleep'
+    return None
 
 
 @Strategy.wrap
@@ -35,7 +62,7 @@ def eat_for_resistance(agent):
     from .quest_kit import _quiet
 
     bl = agent.blstats
-    if (not jf_config.QUEST_POISON or getattr(agent, '_quest_poison_res', False)
+    if (not enabled(agent)
             or bl.hunger_state == Hunger.SATIATED or bl.hitpoints < 40 or agent.character.prop.hallu
             or bl.time < getattr(agent, '_quest_food_retry', 0)):
         yield False
@@ -46,7 +73,11 @@ def eat_for_resistance(agent):
         if max(abs(y - bl.y), abs(x - bl.x)) > 5 or level.shop[y, x]:
             continue
         for mid, turn in killed.items():
-            if (mid in SOURCES and bl.time - turn <= 25 and agent._is_corpse_editable(mid, turn)):
+            if bl.time - turn > 25 or benefit(agent, mid) is None:
+                continue
+            if MON.permonst(mid).cnutrit >= 500 and bl.hunger_state < Hunger.HUNGRY:
+                continue
+            if agent._is_corpse_editable(mid, turn):
                 options.append((y, x, mid))
     if not options or not _quiet(agent, 7):
         yield False
@@ -69,6 +100,8 @@ def eat_for_resistance(agent):
     meal = next((it for it in agent.inventory.get_items_below_me()
                  if it.is_corpse() and it.monster_id == mid and it.count == 1), None)
     if meal is not None:
-        agent.log(f'QUEST FOOD seeking poison resistance from {meal.text!r}')
-        agent._quest_poison_meal_until = bl.time + 30
+        kind = benefit(agent, mid)
+        agent.log(f'QUEST FOOD seeking {kind} resistance from {meal.text!r}')
+        if kind == 'poison':
+            agent._quest_poison_meal_until = agent.blstats.time + 30
         agent.inventory.eat(meal)

@@ -245,8 +245,16 @@ class FrontDoor:
     def ready_before_lift_trials(self):
         """A known way through the gate precedes quaffing unidentified potions on the Castle."""
         c = self.dive.castle
+        if self._returning_for_valley() and not self.agent.character.prop.polymorph:
+            return True
+        need_treasury = {'bell', 'orb'} <= self.dive.quest_route.carry
+        if need_treasury and not self.done and not self.agent.character.prop.polymorph:
+            from . import postquest_wands
+            if postquest_wands.available(self):
+                return True
         if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
-                (self._pos()[0] >= 57 and self.phase != 'wand') or c._floating() or c._cold_source() is not None:
+                (self._pos()[0] >= 57 and self.phase != 'wand') or \
+                (not need_treasury and (c._floating() or c._cold_source() is not None)):
             return False
         if getattr(self, '_gate_sealed', False):
             return True
@@ -271,6 +279,9 @@ class FrontDoor:
             return False
         if self._pos()[0] >= 57 and self.phase != 'wand':
             return False   # east side: the back door is the castle logic's (the NE/SE towers are x 56-60)
+        from . import postquest_wands
+        if postquest_wands.available(self):
+            return True
         return (getattr(self, '_gate_sealed', False) or self._open() or self._opener() is not None
                 or castle_music.instrument(self) is not None or self._bridge_bell() is not None)
 
@@ -677,7 +688,8 @@ class FrontDoor:
     # ------------------------------------------------------------------ FRONT_V3 (front-strong lane)
 
     def _returning_for_valley(self):
-        return ('wand' in self.logged and {'bell', 'orb'} <= self.dive.quest_route.carry
+        return (('wand' in self.logged or getattr(self.agent, '_quest_castle_stocked', False))
+                and {'bell', 'orb'} <= self.dive.quest_route.carry
                 and not getattr(self, '_valley_unreachable', False))
 
     def _valley_step(self):
@@ -687,6 +699,17 @@ class FrontDoor:
         self._mile('return', 'carrying the Bell and Orb to the Valley')
         if self._held() and self._held_escape():
             return True
+        for name, (_, door, inner, _, room) in TOWERS.items():
+            if pos == inner or pos == door:
+                return self._walk_dir('e' if door[0] < 32 else 'w', f'out of the {name} chest tower')
+            if pos in room:
+                return self._go(inner, f'to the {name} tower exit')
+        if 7 < x < 55 and y in (3, 13):
+            if x != 32:
+                return self._walk_dir('e' if x < 32 else 'w', 'along the gallery to the throne-room door')
+            return self._walk_dir('s' if y == 3 else 'n', 'back into the throne room')
+        if x == 32 and y in (4, 12):
+            return self._walk_dir('s' if y == 4 else 'n', 'inside the throne room')
         if x < 0:
             # The west-side maze is diggable. First gain the courtyard's latitude
             # on this side of its moat, then pass straight east on dry ground.
@@ -751,6 +774,13 @@ class FrontDoor:
         if y != 8:
             return self._go((40, 8), 'to the nearest eastern trap door')
         if x in (40, 44, 48, 52, 55) and self._sym(pos) == SS.S_trap_door:
+            if self.dive.levitating():
+                from . import power_route
+                lev_ring = next((i for i in power_route.worn_rings(agent) if i.is_unambiguous()
+                                 and i.object == power_route.LEV_RING), None)
+                if lev_ring is not None and not power_route.known_cursed(lev_ring):
+                    power_route._remove(agent, lev_ring)
+                    return True
             self._set_state('taking a Castle trap door to the Valley')
             agent.move('>')
             return True
@@ -772,24 +802,9 @@ class FrontDoor:
             self.span_filled = True   # a monster on the span later hides the floor (fs4-k4 s7 stopped on it)
         if self._held() and self._held_escape():
             return True
-        if pos[0] <= 4 and not self.opened and self.tries['recover sight on dry ground'] < 450:
-            low_health = self._hp_frac() < .90
-            prop = agent.character.prop
-            if prop.blind or prop.hallu or prop.confusion or low_health:
-                near = self._near()
-                self.tries['recover sight on dry ground'] += 1
-                if pos != (2,8):
-                    return self._go((2,8),'to dry ground before the Castle drawbridge')
-                if near and (not self._engraved() or any(self.dive._melee_ignores_elbereth(m[3]) for m in near)):
-                    if not self._engraved() and self._can_write() and not any(self.dive._melee_ignores_elbereth(m[3]) for m in near):
-                        agent.engrave('Elbereth')
-                        return True
-                    return self._attack(self._pick_target(near))
-                if not self._engraved() and self._can_write():
-                    agent.engrave('Elbereth')
-                else:
-                    agent.search()
-                return True
+        from . import postquest_guard
+        if postquest_guard.sleep_line(self):
+            return True
         music_position = pos in castle_music.PLAY_SPOTS
         if (not music_position or self._open()) and castle_music.disrupt_guards(self):
             return True
@@ -838,6 +853,9 @@ class FrontDoor:
                 bell = self._bridge_bell()
                 if bell is not None and opener is None:
                     return self._ring_bridge_bell(bell)
+            from . import postquest_wands
+            if postquest_wands.open_with_last_charges(self):
+                return True
             if not self._span_dry():
                 if self._fill_step():
                     return True
@@ -1183,7 +1201,7 @@ class FrontDoor:
 
         north, south = cost(THRONE_N), cost(THRONE_S)
         # From the central doorway x=32 the east tower at x=55 is two squares closer than the west at x=7.
-        self.tower_order = ('SE', 'SW', 'NE', 'NW') if south <= north else ('NE', 'NW', 'SE', 'SW')
+        self.tower_order = ('SE', 'SW', 'NE', 'NW') if south < north else ('NE', 'NW', 'SE', 'SW')
         self._log(f'tower route {self.tower_order} (north {north}, south {south})')
 
     def _wand_step(self):
@@ -1196,23 +1214,6 @@ class FrontDoor:
                 self.agent.kick(*to_bot(*target))
                 return True
         near = self._near()
-        if self._hp_frac() < .85 and pos[1] in (3,13) and self.tries['hold corridor'] < 160:
-            bl = self.agent.blstats
-            around = [m for m in self._land_hostiles() if max(abs(m[1]-bl.y),abs(m[2]-bl.x)) <= 4]
-            if around and not self._engraved() and self._can_write() and any(
-                    not self.dive._melee_ignores_elbereth(m[3]) for m in around):
-                self.tries['hold corridor'] += 1
-                self._set_state('engraving to split the approaching Castle guards')
-                self.agent.engrave('Elbereth')
-                return True
-            if self._engraved():
-                direct = [m for m in near if self.dive._melee_ignores_elbereth(m[3])]
-                if direct:
-                    return self._attack(self._pick_target(direct))
-                if not any(self.dive._ignores_elbereth(m[3]) for m in around):
-                    self.tries['hold corridor'] += 1
-                    self.agent.search()
-                    return True
         if near and self._read_taming(near):
             return True
         if near and self._hp_frac() < RETREAT_HP and pos in THRONE_ROOM and self.retreats < MAX_RETREATS:
