@@ -71,17 +71,26 @@ class Bot:
         return self._drivers[module_name]
 
     def reset(self, initial_observation):
-        self._mine_entry = None
-        self._lower_tower_exit = False
-        self._book_route = None
-        self._book_lift = None
-        self._book_recovery = None
-        self._book_guard = None
-        self._survey_started = False
-        self._last_gehennom = None
-        self._last_main = None
-        self._expedition = None
-        self._deep_journey = None
+        from nhbot.ritual_expedition.postquest_home_trail import HomeTrail
+        from nhbot.homeward_phases import HomewardPhases
+        self._journey = HomewardPhases()
+        self._plane_defense = None
+        self._observed_trail = HomeTrail(True)
+        self._ritual_lift = None
+        self._ritual_recovery = None
+        self._ritual_guard = None
+        self._field = None
+        self._field_memory = {}
+        self._memory_at = -1
+        self._vlad_stock = self._vlad_tools = None
+        self._species = None
+        self._tower_guard = None
+        self._deep_orb = None
+        self._wizard_survey = None
+        self._entered_vlad_tower = False
+        self._expedition_rings = None
+        self._valley_orb = None
+        self._gehennom_journey = None
         self._ascent_route = None
         self._artifact_loot = None
         self._tower_route = None
@@ -109,169 +118,127 @@ class Bot:
         self._driver.reset(initial_observation)
 
     def act(self, observation):
-        stats = observation['blstats']
-        branch = int(stats[23])
-        if self._book_route is not None or (branch == 1 and self._driver is not None and
-                any(word in observation['inv_strs'].tobytes().lower() for word in (b'papyrus spellbook',b'book of the dead'))):
-            from nle import nethack as nh
+        if -5 <= int(observation['blstats'][12]) <= -1:
+            from plane_entry import choose_on_planes
+            chosen = choose_on_planes(self, observation)
+            if chosen is not None:
+                return chosen
+        self._journey.before(self, observation)
+        self._observed_trail.observe(observation)
+        if self._field is not None:
+            self._field.observed_trail = self._observed_trail
+        key = self._act(observation)
+        self._observed_trail.after(observation,key)
+        self._journey.after(observation, key)
+        return key
+
+    def _act(self, observation):
+        group = int(observation['blstats'][23])
+        if self._ritual_lift is not None or group == 1 and (b'papyrus spellbook' in observation['inv_strs'].tobytes().lower() or b'book of the dead' in observation['inv_strs'].tobytes().lower()):
+            from nhbot.ritual_expedition.invocation_lift import InvocationLift
             from nhbot.ritual_expedition.expedition_inventory import known_inventory
-            if self._book_route is None:
-                from nhbot.ritual_expedition.field_expedition import FieldExpedition
-                from nhbot.ritual_expedition.inner_sanctum import TowerRoute
-                from nhbot.ritual_expedition.invocation_lift import InvocationLift
+            from nle import nethack as nh
+            if self._ritual_lift is None:
+                from nhbot.ritual_expedition.book_mission import prepare_ritual
+                self._ritual_lift = InvocationLift()
+                self._field = prepare_ritual(self._driver, self._field, observation)
+            if self._field is not None and self._field.tower.sanctum is None and not self._field.tower.ritual_keys.ritual.opened:
                 from nhbot.ritual_expedition.ritual_recovery import RitualRecovery
-                from nhbot.ritual_expedition.ritual_guard import RitualGuard
-                self._book_route = FieldExpedition(self._driver, observation, fresh_driver=True)
-                self._book_route.tower = TowerRoute()
-                self._book_route.journey.tower = self._book_route.tower
-                if self._expedition is not None:
-                    self._book_route.known.update(self._expedition.identifications)
-                    self._book_route.wands.empty.update(self._expedition.wands.empty)
-                scout = self._driver._agent
-                fighter = self._book_route.driver._agent
-                fighter.last_prayer_turn, fighter.prayer_failed, fighter.prayer_hold_until = (
-                    scout.last_prayer_turn, scout.prayer_failed, scout.prayer_hold_until)
-                manager = fighter.inventory.item_manager
-                manager.glyph_to_object.update(self._book_route.known)
-                manager.object_to_glyph.update({obj: glyph for glyph,obj in self._book_route.known.items()})
-                self._book_lift, self._book_recovery, self._book_guard = InvocationLift(), RitualRecovery(), RitualGuard()
-                from nhbot.ritual_expedition.sanctum_arms import SanctumArms
-                from nhbot.ritual_expedition.sanctum_approach import SanctumApproach
-                self._west_fighter,self._approach=SanctumArms(),SanctumApproach()
-                self._west_entered=False
-                from nhbot.ritual_expedition.carrier_petrifier import CarrierPetrifier
-                self._carrier_petrifier=CarrierPetrifier(True,False)
-                from nhbot.ritual_expedition.carrier_provisions import CarrierProvisions
-                self._carrier_provisions=CarrierProvisions(2,True,False)
-                from nhbot.ritual_expedition.carrier_relics import CarrierRelics
-                self._carrier_relics=CarrierRelics('maze')
-                from nhbot.ritual_expedition.maze_exit_survey import MazeExitSurvey
-                self._exit_survey=MazeExitSurvey(True)
-                from nhbot.ritual_expedition.maze_carrier import MazeCarrier
-                self._maze_carrier=MazeCarrier(False)
-                from nhbot.ritual_expedition.amulet_trail import AmuletTrail
-                self._amulet_trail=AmuletTrail(False)
-                from nhbot.ritual_expedition.royal_encounter import RoyalEncounter
-                self._royal=RoyalEncounter(5)
-                from nhbot.ritual_expedition.temple_door_survey import TempleDoorSurvey
-                self._door_survey=TempleDoorSurvey(False,True)
-                from nhbot.ritual_expedition.ritual_petrifier import RitualPetrifier
-                self._ritual_hunt = RitualPetrifier(True)
-                from nhbot.ritual_expedition.postbook_petrifier import PostbookPetrifier
-                self._book_petrifier = PostbookPetrifier(True)
-            identified = known_inventory(observation, self._book_route.driver, self._book_route.known)
-            t=self._book_route.tower
-            leaving=self._carrier_relics.key(identified,t)
-            if leaving is not None:return nh.ACTIONS.index(leaving)
-            if (self._book_route.return_trip is not None and t.sanctum is not None and branch==1
-                    and int(stats[24])<t.sanctum[1]-2 and self._book_route.return_trip.terrain_view.stage is not None):
-                return self._book_route.act(observation)
-            stone=self._carrier_petrifier.key(identified,t,self._carrier_relics)
-            if stone is not None:return nh.ACTIONS.index(stone)
-            provisions=self._carrier_provisions.key(identified,t,self._carrier_relics)
-            if provisions is not None:return nh.ACTIONS.index(provisions)
-            carrier=self._maze_carrier.key(identified,t)
-            if carrier is not None:return nh.ACTIONS.index(carrier)
-            explore=self._exit_survey.key(identified,t)
-            if explore is not None:return nh.ACTIONS.index(explore)
-            trail=self._amulet_trail.key(identified,t)
-            if trail is not None:return nh.ACTIONS.index(trail)
-            here=tuple(map(int,stats[23:25]))
-            layout=t.layouts.get(here)
-            if here==t.sanctum and layout is not None:
-                top,left=layout[1]
-                self._west_entered |= int(stats[0])<=left+32
-                if self._west_entered:
-                    priest_action=self._royal.key(identified,t,self._door_survey)
-                    if priest_action is not None:return nh.ACTIONS.index(priest_action)
-                    if self._door_survey.initial and not self._door_survey.prompts:
-                        y,x=int(stats[1]),int(stats[0]);g=identified['glyphs']
-                        close=g[max(0,y-1):y+2,max(0,x-1):x+2]
-                        if self._west_fighter.letter is not None or self._west_fighter.invisible is not None or (close<nh.NUMMONS).sum()>1:
-                            action=self._west_fighter.key(identified,t)
-                            if action is not None:return nh.ACTIONS.index(action)
-                    gate=self._door_survey.key(identified,t)
-                    if gate is not None:return nh.ACTIONS.index(gate)
-                    fighting=self._west_fighter.key(identified,t)
-                    if fighting is not None:return nh.ACTIONS.index(fighting)
-            hunt_key=self._ritual_hunt.key(identified,self._book_route.tower)
-            if hunt_key is not None:return nh.ACTIONS.index(hunt_key)
-            key = self._book_lift.key(identified)
+                if self._ritual_recovery is None:
+                    self._ritual_recovery = RitualRecovery()
+                identified = known_inventory(observation, self._field.driver, self._field.known)
+                key = self._ritual_lift.key(identified)
+                if key is None:
+                    key = self._ritual_recovery.key(identified)
+                if key is None:
+                    from nhbot.ritual_expedition.ritual_guard import RitualGuard
+                    if self._ritual_guard is None:
+                        self._ritual_guard = RitualGuard()
+                    key = self._ritual_guard.key(observation, identified, self._field.driver)
+                if key is None:
+                    key = self._ritual_lift.key(identified)
+                if key is not None:
+                    return nh.ACTIONS.index(key)
+        now = int(observation['blstats'][20])
+        if self._field is None and now // 8 != self._memory_at:
+            manager = getattr(getattr(getattr(self._driver, '_agent', None), 'inventory', None), 'item_manager', None)
+            if manager is not None:
+                self._field_memory.update(manager.glyph_to_object)
+            self._memory_at = now // 8
+        if self._field is None and int(observation['blstats'][23]) == 1 and int(observation['blstats'][24]) >= 9:
+            packed = observation['inv_strs'].tobytes().lower()
+            if b'7 candles' in packed and b'orb of fate' in packed and b'bell' in packed and not any(observation['misc']):
+                from nhbot.field_wizard.tower_route import WIZ
+                from nhbot.field_wizard.field_expedition import FieldExpedition
+                if int(observation['blstats'][24]) >= 15 or (observation['glyphs'] == WIZ).any():
+                    self._field = FieldExpedition(self._driver, observation, True, self._field_memory)
+        if self._field is not None:
+            return self._field.act(observation)
+        if int(observation['blstats'][23]) == 6:
+            from nhbot.postquest_tower_wish import TowerWish
+            from nhbot.vlad_tools import VladTools
+            from nle import nethack as nh
+            if self._vlad_stock is None:
+                self._vlad_stock = TowerWish('eggs')
+                self._vlad_tools = VladTools()
+            key = self._vlad_stock.key(observation)
             if key is None:
-                key = self._book_petrifier.key(identified)
-            if key is None:
-                key = self._book_recovery.key(identified)
-            if key is None:
-                key = self._book_guard.key(observation,identified,self._book_route.driver)
+                key = self._vlad_tools.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
-            return self._book_route.act(observation)
-        if branch == 2 and self._last_main is not None:
-            self._mine_entry = self._last_main
-        self._last_main = ((0, int(stats[24])), (int(stats[1]), int(stats[0]))) if branch == 0 else None
-        if self._driver is not None and self._probe is None:
-            branch, floor = map(int, observation['blstats'][23:25])
-            carrying_holder = b'7 candles attached' in observation['inv_strs'].tobytes().lower()
-            old_gehennom = self._last_gehennom
-            self._last_gehennom = floor if branch == 1 else None
-            if (branch == 1 and carrying_holder and not self._survey_started and old_gehennom is not None
-                    and 15 <= old_gehennom <= 22 and floor == old_gehennom + 1):
-                # Start the first adjacent deep-floor survey with its own map and tactical commands.
-                # The previous jump, mining mission and digging dialogs are complete.
-                self._expedition = None
-                self._survey_started = True
-            if branch==6 and floor==3 and carrying_holder and not self._lower_tower_exit:
-                self._lower_tower_exit=True
-                # A tower operation can suspend the normal driver's dialog generator for hundreds of turns.
-                # Clear those UI intentions once, retaining the learned item identities and prayer state below.
-                self._expedition=None
-            if self._expedition is None and (branch == 6 or carrying_holder):
-                raw = observation['inv_strs'].tobytes().lower()
-                if b'orb of fate' in raw and (b'silver bell' in raw or b'bell of opening' in raw):
-                    from nhbot.tower_expedition.tower_junction import TowerExpedition
-                    self._expedition = TowerExpedition()
-                    from nhbot.tower_wizard.mining_provisions import MineMemory
-                    self._expedition.mine_memory = MineMemory()
-                    self._expedition.mine_memory.entry = self._mine_entry
-                    from nhbot import jf_config
-                    scout = self._driver._agent
-                    known = dict(scout.inventory.item_manager.glyph_to_object)
-                    previous_prayer = scout.last_prayer_turn, scout.prayer_failed, scout.prayer_hold_until
-                    self._driver.reset(observation)
-                    fighter = self._driver._agent
-                    fighter.last_prayer_turn, fighter.prayer_failed, fighter.prayer_hold_until = previous_prayer
-                    fighter.inventory.item_manager.glyph_to_object.update(known)
-                    fighter.inventory.item_manager.object_to_glyph.update({obj: glyph for glyph, obj in known.items()})
-                    self._expedition.identifications.update(known)
-                    jf_config.QUEST_KIT = jf_config.QUEST_ARMOR = False
-                    jf_config.VALLEY_LOTTERY = False
-            if self._expedition is not None:
-                return self._expedition.act(observation, self._driver)
-        from nhbot import jf_config
-        if self._driver is not None and self._probe is None and (self._probe_ident or '').startswith('val') and not jf_config.QUEST_KIT:
-            message = bytes(observation['message']).lower()
-            is_wish = b'for what do you wish' in message or b'you may wish for an object' in message
-            source = getattr(self._driver, '_agent', None)
-            if is_wish and source is not None and getattr(source, 'wish_source', None) != 'lamp':
-                from nhbot import tele_route
-                dive = source.global_logic.dive
-                is_castle_wand = tele_route._wand_source(source)
-            else:
-                is_castle_wand = False
-            if is_castle_wand:
-                jf_config.QUEST_KIT = jf_config.QUEST_ARMOR = True
-                jf_config.VALLEY_LOTTERY = False
-            else:
-                return self._driver.act(observation)
-        b = observation['blstats']
-        if (int(b[23]) == 1 and int(b[24]) >= 2 and b'Orb of Fate' in observation['inv_strs'].tobytes()):
-            from nhbot.late_expedition.gehennom_journey import GehennomJourney
+        if getattr(self, '_species', None) is not None or b'#specific' in observation['inv_strs'].tobytes():
+            from nhbot.castle_species import CastleSpecies
+            from nle import nethack as nh
+            if getattr(self, '_species', None) is None:
+                self._species = CastleSpecies()
+            key = self._species.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        if int(observation['blstats'][23]) in (1, 6) and b'Orb of Fate' in observation['inv_strs'].tobytes():
+            from nhbot.postquest_tower_guard import TowerGuard
+            from nle import nethack as nh
+            if self._tower_guard is None:
+                self._tower_guard = TowerGuard()
+            key = self._tower_guard.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        original=observation
+        if int(observation['blstats'][23]) == 1 and b'7 candles' in observation['inv_strs'].tobytes().lower():
+            from nhbot.deep_orb import DeepOrb
+            from nhbot.expedition_inventory import known_inventory
+            from nhbot.wizard_approach import WizardApproach
             import nle.nethack as nh
-            if getattr(self, '_deep_journey', None) is None:
-                self._deep_journey = GehennomJourney()
-            from nhbot import power_route
-            self._deep_journey.confirmed_control = power_route.tc_active(self._driver._agent)
-            key = self._deep_journey.key(observation)
+            if self._deep_orb is None:
+                self._deep_orb = DeepOrb()
+                self._wizard_survey = WizardApproach()
+            observation=known_inventory(observation,self._driver)
+            key=self._deep_orb.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        bl = observation['blstats']
+        on_search = int(bl[23]) == 1 and int(bl[24]) >= 9 and b'Orb of Fate' in observation['inv_strs'].tobytes()
+        if (int(bl[23]) == 6 or on_search) and not self._entered_vlad_tower:
+            from nhbot.tower_expedition.artifact_loot import ArtifactLoot
+            from nhbot.tower_expedition.gehennom_journey import GehennomJourney
+            from nhbot.tower_expedition.tower_route import TowerRoute
+            self._entered_vlad_tower = True
+            self._artifact_loot = ArtifactLoot()
+            self._gehennom_journey = GehennomJourney()
+            self._tower_route = TowerRoute()
+        if not getattr(self._deep_orb,'want_control',False) and int(observation['blstats'][23]) in (1,6) and tuple(map(int, observation['blstats'][23:25])) != (1, 1) and b'#sustenance' in observation['inv_strs'].tobytes():
+            from nhbot.expedition_rings import ExpeditionRings
+            import nle.nethack as nh
+            if self._expedition_rings is None:
+                self._expedition_rings = ExpeditionRings()
+            ring_action = self._expedition_rings.key(observation)
+            if ring_action is not None:
+                return nh.ACTIONS.index(ring_action)
+        if tuple(map(int, observation['blstats'][23:25])) == (1, 1):
+            from nhbot.valley_orb import ValleyOrb
+            import nle.nethack as nh
+            if getattr(self, '_valley_orb', None) is None:
+                self._valley_orb = ValleyOrb()
+            key = self._valley_orb.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
         if int(observation['blstats'][23]) in (1, 2, 6):
@@ -280,6 +247,14 @@ class Bot:
             if getattr(self, '_artifact_loot', None) is None:
                 self._artifact_loot = ArtifactLoot()
             key = self._artifact_loot.key(observation)
+            if key is not None:
+                return nh.ACTIONS.index(key)
+        if (int(observation['blstats'][23]) in (1, 6) and b'Orb of Fate' in observation['inv_strs'].tobytes()) or getattr(getattr(self, '_gehennom_journey', None), 'sick_escape', False):
+            from nhbot.gehennom_journey import GehennomJourney
+            import nle.nethack as nh
+            if getattr(self, '_gehennom_journey', None) is None:
+                self._gehennom_journey = GehennomJourney()
+            key = self._gehennom_journey.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
         if int(observation['blstats'][23]) == 6 or (int(observation['blstats'][23]) == 1 and int(observation['blstats'][24]) >= 9):
@@ -295,14 +270,14 @@ class Bot:
             import nle.nethack as nh
             if getattr(self, '_astral_offering', None) is None:
                 self._astral_offering = AstralOffering()
-            key = self._astral_offering.key(observation)
+            key = self._astral_offering.key(observation, getattr(self, '_ascent_route', None))
             if key is not None:
                 return nh.ACTIONS.index(key)
-        if b'amulet of yendor' in observation['inv_strs'].tobytes().lower():
+        if getattr(self, '_ascent_route', None) is not None or b'amulet of yendor' in observation['inv_strs'].tobytes().lower():
             from nhbot.ascent_route import AscentRoute
             import nle.nethack as nh
             if getattr(self, '_ascent_route', None) is None:
-                self._ascent_route = AscentRoute()
+                self._ascent_route = AscentRoute(getattr(getattr(self._driver, '_agent', None), 'levels', None))
             key = self._ascent_route.key(observation)
             if key is not None:
                 return nh.ACTIONS.index(key)
@@ -322,16 +297,21 @@ class Bot:
                 return actions.index(A.Command.ESC)
             self._probe = None
             self._start(observation, self._probe_ident)
-        action = self._driver.act(observation)
-        journey = getattr(self, '_deep_journey', None)
-        import nle.nethack as nh
-        if journey is not None and journey.skip_legacy_descent(observation, int(nh.ACTIONS[action])):
-            return nh.ACTIONS.index(nh.Command.ESC)
+        if self._wizard_survey is not None and self._tower_route is not None:
+            key=self._wizard_survey.key(observation,self._tower_route)
+            if key is not None:
+                import nle.nethack as nh
+                return nh.ACTIONS.index(key)
+        action = self._driver.act(original)
+        if self._entered_vlad_tower:
+            import nle.nethack as nh
+            if self._gehennom_journey.skip_legacy_descent(observation, int(nh.ACTIONS[action])):
+                return nh.ACTIONS.index(nh.Command.ESC)
         return action
 
     def close(self):
-        if self._book_route is not None:
-            self._book_route.close()
+        if getattr(self, "_field", None) is not None:
+            self._field.close()
         for driver in self._drivers.values():
             driver.close()
 

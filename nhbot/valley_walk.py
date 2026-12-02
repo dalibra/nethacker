@@ -651,28 +651,6 @@ class ValleyWalker:
         walker = self
 
         def f():
-            agent = walker.agent
-            if walker.dive.in_valley() and {'bell', 'orb'} <= walker.dive.quest_route.carry:
-                from . import power_route
-                bl = agent.blstats
-                if power_route.tc_known(agent) and bl.time >= getattr(walker,'_next_controlled_orb',0):
-                    if not power_route.tc_active(agent):
-                        ring = power_route._tc_ring_to_wear(agent)
-                        if ring is not None:
-                            yield True
-                            walker._next_controlled_orb = bl.time+3
-                            power_route._put_on(agent,ring,'use the Orb from the Valley')
-                            return
-                    elif not agent.character.prop.confusion:
-                        orb = next((it for it in agent.inventory.items if 'orb of fate' in (it.text or '').lower()),None)
-                        if orb is not None:
-                            from nle.nethack import actions as A
-                            yield True
-                            walker._next_controlled_orb = bl.time+260
-                            agent.log('VALLEY invoking the Orb with teleport control to enter lower Gehennom')
-                            with agent.atom_operation():
-                                agent.step(A.Command.INVOKE,iter(agent.inventory.items.get_letter(orb)))
-                            return
             if not walker.lottery_active() or walker.agent.blstats.time < walker._lottery_cooldown:
                 yield False
                 return

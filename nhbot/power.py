@@ -58,7 +58,15 @@ WISH_LS = 'blessed amulet of life saving'
 WISH_SPEED = 'blessed greased +2 speed boots'
 # wishes whose object has a random appearance (gray dragon scale mail is known on sight)
 WISH_OBJECTS = {WISH_LEV_RING: LEV_RING, WISH_LS: LS_AMULET, WISH_SPEED: SPEED_BOOTS}
+from .quest_castle_stock import WISH_CONFLICT, CONFLICT, WISH_CONTROL, CONTROL
+from .quest_castle_stock import SLOW, WISH_SLOW, WISH_ROD
+WISH_OBJECTS[WISH_SLOW] = SLOW
+WISH_OBJECTS[WISH_ROD] = quest_kit.DEATH_WAND
+WISH_OBJECTS[WISH_CONFLICT] = CONFLICT
+WISH_OBJECTS[WISH_CONTROL] = CONTROL
 WISH_OBJECTS.update({quest_kit.WISH_CLOAK: O.from_name('cloak of magic resistance'),
+                     quest_kit.WISH_OPENING: quest_kit.OPENING_WAND,
+                     quest_kit.WISH_DEATH: quest_kit.DEATH_WAND,
                      quest_kit.WISH_RETURN: tele_route.TELE_SCROLL,
                      quest_kit.WISH_PROVISIONS: O.from_name('horn of plenty')})
 # WISH_TELEPORT_ROUTE (tele_route.py): a ring of teleport control and cursed scrolls of teleportation
@@ -263,8 +271,22 @@ _WISH_GOT = re.compile(r'(?:^|\s)([a-zA-Z]) - ((?:an?|\d+) [^.]+?)\.(?=\s|$)')
 def note_wish(agent, text):
     """WISH_LEARN: the wish prompt was answered with `text` (agent.update); learn_wished names the result."""
     tele_route.note_asked(agent, text)
+    if getattr(agent, 'wish_source', None) == 'lamp' and text == WISH_GDSM and agent.blstats.depth <= 10:
+        agent._quest_early_lamp = True
+    from .quest_castle_stock import at_castle
+    if jf_config.QUEST_KIT and at_castle(agent) and tele_route._wand_source(agent):
+        agent._quest_castle_stocked = True
+    if text == WISH_SPEED and getattr(agent, '_quest_purge_wished', False):
+        agent._quest_keep_wand_for_vlad = True
+        agent.log('QUEST CASTLE keeping the wishing wand for the tower')
+    if text == '3 uncursed scrolls of genocide named #specific':
+        agent._quest_purge_wished = True
+    if text == WISH_ROD:
+        agent._quest_death_wished = True
     if text == quest_kit.WISH_RETURN:
         agent._quest_return_wished = True
+    elif text == quest_kit.WISH_GUARDIAN:
+        agent._quest_guardian_wished = True
     elif text == '3 cursed scrolls of genocide named #questxp':
         agent._quest_xp_scroll_wished = True
     if jf_config.WISH_LEARN:

@@ -143,8 +143,6 @@ class TowerRoute:
         self.held_keys = deque()
         self.pending = None
         self.tower_levels = {}
-        self.invocation_search = None
-        self.teleported_inside = set()
         self.actions = 0
         self.blocked = {}
         self.prev_attempt = None
@@ -232,10 +230,6 @@ class TowerRoute:
             # The destination of a real inside-tower transition is its reciprocal ladder/portal.
             if name == "sanctum":
                 anchor = (63, 15)
-            elif level in self.teleported_inside:
-                # All three room maps use GEOMETRY:center,center and the same 29x13 footprint.
-                top, left = 5, 24
-                anchor = None
             elif level[0] == 1:
                 anchor = {1: (6, 5), 2: (14, 11), 3: (25, 11)}[stage]
             elif level[0] == 6 and self.last is not None and self.last != level:
@@ -247,9 +241,8 @@ class TowerRoute:
                 )[stage]
             else:
                 return None
-            if anchor is not None:
-                y, x = self.landing[level]
-                top, left = y - anchor[1], x - anchor[0]
+            y, x = self.landing[level]
+            top, left = y - anchor[1], x - anchor[0]
         grid = {}
         for dy, line in enumerate(LAYOUT[name]):
             for dx, c in enumerate(line):
@@ -261,13 +254,6 @@ class TowerRoute:
                     <= 2
                 ):
                     grid[top + dy, left + dx] = c
-        if name == "wizard1":
-            # mkmaze.c places one secret door on the west, east or south wall of the central morgue.
-            for dy in range(1, 10):
-                for dx in (11, 21):
-                    grid[top + dy, left + dx] = "?"
-            for dx in range(12, 21):
-                grid[top + 10, left + dx] = "?"
         if name == "wizard3":
             # One secret door is placed somewhere on one of two walls of the arrival chamber.
             for dx in range(20, 27):
@@ -480,24 +466,6 @@ class TowerRoute:
                 ):
                     self.bell_regions.add(level)
                     return self.queue(nh.Command.APPLY, (("what do you want",), bell))
-            if (
-                layout is not None
-                and layout[0] == "wizard1"
-                and hinted == "?"
-                and level not in self.bell_regions
-            ):
-                bell = next(
-                    (
-                        letter
-                        for letter, raw in bag
-                        if kind(raw) == "bell"
-                        and not re.search(r"\bcursed\b|\(\d+:[01]\)", raw)
-                    ),
-                    None,
-                )
-                if bell:
-                    self.bell_regions.add(level)
-                    return self.queue(nh.Command.APPLY, (("what do you want",), bell))
             n = self.searched.get((level, nxt), 0) + 1
             self.searched[level, nxt] = n
             if n % 10 == 0:
@@ -625,21 +593,6 @@ class TowerRoute:
             or "you feel a strange vibration" in message
             or "there is a vibrating square here" in message
         ):
-            if (
-                self.ritual_keys.ritual.cursed_objects
-                and self.ritual_keys.ritual.squares.get(level) == pos
-                and self.ritual_keys.pending is None
-                and not any(obs["misc"])
-                and not any(
-                    kind(raw) in ("holy water", "remove curse")
-                    and "cursed" not in raw.split()
-                    for _, raw in inventory(obs)
-                )
-            ):
-                for remedy in ("holy water", "of remove curse"):
-                    action = self.pack.open(obs, remedy)
-                    if action is not None:
-                        return action
             ritual = self.ritual_keys.key(obs)
             if ritual is not None:
                 return ritual
@@ -738,24 +691,6 @@ class TowerRoute:
             and text(obs["message"]).lower().startswith("call ")
         ):
             return 13
-        if (
-            level[0] == 1
-            and level != self.sanctum
-            and not self.ritual_keys.ritual.opened
-        ):
-            items = obs["inv_strs"].tobytes().lower()
-            if (
-                self.invocation_search is not None
-                or b"papyrus spellbook" in items
-                or b"book of the dead" in items
-            ):
-                if self.invocation_search is None:
-                    from .invocation_search import InvocationSearch
-
-                    self.invocation_search = InvocationSearch()
-                seek = self.invocation_search.key(obs, self)
-                if seek is not None:
-                    return seek
         key = self._decision(obs)
         if (
             key is None
@@ -778,10 +713,7 @@ class TowerRoute:
             near[y - max(0, y - 2), x - max(0, x - 2)] = O
             if (
                 not done
-                and (
-                    level == self.sanctum
-                    or not np.any((near >= 0) & (near < nh.NUMMONS))
-                )
+                and not np.any((near >= 0) & (near < nh.NUMMONS))
                 and self.idle_count < 56
                 and int(obs["blstats"][nh.NLE_BL_HP]) > 0
             ):
@@ -954,7 +886,7 @@ class TowerRoute:
             self.cache_tile = None
             self.pack.result = None
         if pos == self.cache_tile and self.pack.result == "locked":
-            key = self._item(bag, ["skeleton key", "lock pick", "credit card"])
+            key = self._item(bag, ["skeleton key", "lock pick"])
             self.pack.result = None
             if key:
                 return self.queue(

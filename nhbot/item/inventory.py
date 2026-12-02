@@ -715,7 +715,7 @@ class Inventory:
             refused_heavy = False
             while re.search('You have [a-z ]+ lifting ', self.agent.message) and \
                     'Continue?' in self.agent.message:
-                if jf_config.HEAVY_LIFT_GUARD and \
+                if jf_config.HEAVY_LIFT_GUARD and not getattr(self.agent, '_late_lamp_lift', False) and \
                         re.search('You have (much trouble|extreme difficulty) lifting ', self.agent.message) and \
                         not re.search(r'pick-axe|mattock|broad pick|gold piece', self.agent.message):
                     # pickup.c lift_object: 'much trouble' means Stressed once lifted, 'extreme difficulty'

@@ -120,8 +120,8 @@ class Sanctuary:
             if "weapon in hand" not in sword[1]:
                 return self.keys(nh.Command.WIELD,("what do you want",sword[0]))
             return None
-        if "weapon in hand" in blade[1] and sword:
-            return self.keys(nh.Command.WIELD,("what do you want",sword[0]))
+        if "weapon in hand" not in blade[1]:
+            return self.keys(nh.Command.WIELD,("what do you want",blade[0]))
         return None
 
     def key(self, obs, tower):

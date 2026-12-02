@@ -173,7 +173,8 @@ def cursed_tele_scrolls(agent):
 
 def unknown_scrolls(agent):
     """Top-level scrolls of an unknown type (a letter to read them by), blank paper excluded."""
-    return [i for i in _items(agent) if i.category == nh.SCROLL_CLASS and not i.is_unambiguous()]
+    from .quest_wraith import training_scroll
+    return [i for i in _items(agent) if i.category == nh.SCROLL_CLASS and not i.is_unambiguous() and not training_scroll(i)]
 
 
 def _p(item, targets):
@@ -539,7 +540,7 @@ def _altar_items(agent):
     """Carried rings, potions, scrolls and amulets whose BUC we don't know (the display shows no B/U/C word)."""
     out = []
     for it in _items(agent):
-        lamp = it.category == nh.TOOL_CLASS and O.from_name('magic lamp') in it.objs
+        lamp = jf_config.QUEST_KIT and it.category == nh.TOOL_CLASS and O.from_name('magic lamp') in it.objs
         if (it.category not in _ALTAR_CLASSES and not lamp) or it.equipped or buc_known(it):
             continue
         if it.category == nh.SCROLL_CLASS and jf_config.SCARE_KEEP:

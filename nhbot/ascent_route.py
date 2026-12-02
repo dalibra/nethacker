@@ -1,21 +1,66 @@
 """Carry the Amulet back through the known dungeon and locate the Elemental portals."""
 
-from collections import deque
+from heapq import heappop, heappush
 
 import numpy as np
+import re
 from nle import nethack as nh
 from scipy.ndimage import maximum_filter
 
+from .artifact_loot import ArtifactLoot
 from .endgame import ALTAR, PORTAL, inventory, kind, position, text
 from .portal_search import PortalSearch
+from .travel_pack import TravelPack
+from .known_terrain import KnownTerrain
 from .tower_route import DIRECTIONS, O, WIZ, TowerRoute, distance
 from .tower_layout import LAYOUT
 from .utils import bfs
 
+DANGEROUS = tuple(
+    i
+    for i in range(nh.NUMMONS)
+    if nh.permonst(i).mname
+    in (
+        "Wizard of Yendor",
+        "mind flayer",
+        "master mind flayer",
+        "Yeenoghu",
+        "Demogorgon",
+    )
+)
+
 
 class AscentRoute:
-    def __init__(self):
+    def __init__(self, explored_levels=None):
         self.motion = TowerRoute()
+        self.pack = TravelPack()
+        self.terrain_view = KnownTerrain()
+        self.recovery_loot = ArtifactLoot()
+        self.had_amulet = False
+        self.amulet_marked = False
+        self.unknown_after_theft = False
+        self.naming = None
+        self.next_naming = -1
+        self.amulet_carrier = {}
+        self.false_drops = set()
+        self.recovering = False
+        self.rodney = {}
+        self.amulet_drops = {}
+        # Reuse terrain learned during the normal descent, including stairs currently covered by monsters or loot.
+        for key, previous in (explored_levels or {}).items():
+            objects = previous.objects
+            terrain = np.where((objects > O) & (objects < O + 65), objects, 0).astype(
+                np.int16
+            )
+            terrain[(terrain == 0) & previous.walkable] = O + 19
+            for point, destination in previous.stair_destination.items():
+                if (
+                    destination
+                    and key[0] == destination[0][0]
+                    and key[1] == destination[0][1] + 1
+                ):
+                    terrain[point] = O + 23
+            self.motion.mem[key] = terrain
         self.level = None
         self.entered = {}
         self.visits = {}
@@ -34,6 +79,9 @@ class AscentRoute:
         self.tele_target = None
         self.cursor_mode = False
         self.searched = {}
+        self.dug = None
+        self.hard = {}
+        self.targets_seen = {}
         self.astral_targets = ()
 
     def _ability(self, bag, word):
@@ -76,6 +124,8 @@ class AscentRoute:
         walking &= glyph != nh.GLYPH_OBJ_OFF + 447
         if depth == -2 and airborne:
             walking[:, 1:] = True
+        if depth == -3 and airborne:
+            walking[:, 1:] |= terrain[:, 1:] == 0
         breathing = any(
             "of magical breathing" in s and "being worn" in s for _, s in bag
         )
@@ -136,6 +186,115 @@ class AscentRoute:
             return self.motion._move(obs, terrain, level, pos, p, bag)
         return ord(key)
 
+    def _recover(self, obs, bag, level, pos, now, msg):
+        glyphs = obs["glyphs"]
+        enemies = [tuple(map(int, p)) for p in np.argwhere(glyphs == WIZ)]
+        if enemies:
+            self.rodney[level] = min(enemies, key=lambda p: distance(pos, p))
+        if (
+            level in self.rodney
+            and "wizard of yendor" in msg
+            and ("you kill" in msg or "dies" in msg)
+        ):
+            self.amulet_drops[level] = self.rodney[level]
+        pickup = re.search(
+            r"(?:the )?(?:invisible )?([^.!]+?) picks up the amulet of yendor named sanctum",
+            msg,
+        )
+        if pickup:
+            species = pickup[1].strip()
+            ids = [
+                i for i in range(nh.NUMMONS) if nh.permonst(i).mname.lower() == species
+            ]
+            if ids:
+                self.amulet_carrier[level] = ids[0]
+        if level in self.amulet_carrier:
+            carrying = [
+                tuple(map(int, p))
+                for p in np.argwhere(glyphs == self.amulet_carrier[level])
+            ]
+            if len(carrying) == 1:
+                self.amulet_drops[level] = carrying[0]
+                enemies = carrying + [e for e in enemies if e not in carrying]
+        floor = [
+            tuple(map(int, p))
+            for p in np.argwhere(
+                np.isin(glyphs, [nh.GLYPH_OBJ_OFF + 187, nh.GLYPH_OBJ_OFF + 188])
+            )
+        ]
+        floor = [p for p in floor if (level, p) not in self.false_drops]
+        if floor and level not in self.amulet_carrier:
+            self.amulet_drops[level] = min(floor, key=lambda p: distance(p, pos))
+        target = self.amulet_drops.get(level)
+        if target == pos or self.recovery_loot.phase:
+            self.recovery_loot.required_amulet_mark = self.amulet_marked
+            self.recovery_loot.witnessed_amulets.add((level, pos))
+            self.recovery_loot.floor[level, pos] = "amulet"
+            action = self.recovery_loot.key(obs)
+            if action is not None:
+                return action
+            if self.amulet_marked and any(
+                kind(raw) == "amulet" and "named sanctum" not in raw for _, raw in bag
+            ):
+                self.false_drops.add((level, pos))
+                self.amulet_drops.pop(level, None)
+                target = None
+        if self.motion.held_keys:
+            answered = self.motion._next_prompt(obs)
+            if answered is not None:
+                return answered
+        if obs["misc"][2]:
+            return ord(" ")
+        if any(obs["misc"]):
+            return None
+        self.visits.setdefault(level, np.zeros(glyphs.shape, dtype=np.uint16))
+        terrain = self.motion._update(obs, level, pos)
+        stats = obs["blstats"]
+        if int(stats[nh.NLE_BL_HP]) * 2 < int(stats[nh.NLE_BL_HPMAX]):
+            healing = self._ability(bag, "of full healing") or self._ability(
+                bag, "of extra healing"
+            )
+            if healing is not None:
+                return self.motion.queue(
+                    nh.Command.QUAFF, (("what do you want",), healing)
+                )
+            action = self.pack.open(obs, "of full healing")
+            if action is not None:
+                return action
+        if enemies:
+            p = min(enemies, key=lambda p: distance(pos, p))
+            dy, dx = p[0] - pos[0], p[1] - pos[1]
+            if (dy == 0 or dx == 0 or abs(dy) == abs(dx)) and 0 < distance(pos, p) <= 8:
+                delta = int(np.sign(dy)), int(np.sign(dx))
+                ray = self._ability(bag, "wand of death")
+                if (
+                    ray is not None
+                    and self.motion._ray_safe(bag)
+                    and self.tried.get((level, "recover ray"), -1) < now
+                ):
+                    self.tried[level, "recover ray"] = now
+                    self.amulet_drops[level] = p
+                    return self.motion.queue(
+                        nh.Command.ZAP,
+                        (("what do you want",), ray),
+                        (("direction",), ord(DIRECTIONS[delta])),
+                    )
+                if distance(pos, p) == 1:
+                    return ord(DIRECTIONS[delta])
+        targets = ([target] if target is not None and target != pos else []) + enemies
+        targets += [
+            tuple(map(int, p)) for p in np.argwhere(np.isin(terrain, [O + 23, O + 25]))
+        ]
+        walking, diagonal, distances = self._field(obs, level, pos, terrain, bag)
+        for p in targets:
+            if p != pos and distances[p] >= 0:
+                return self._step(
+                    obs, level, pos, terrain, bag, p, walking, diagonal, distances
+                )
+        if level in self.rodney:
+            return ord("s")
+        return None
+
     def key(self, obs):
         level, pos = position(obs)
         b = obs["blstats"]
@@ -144,10 +303,34 @@ class AscentRoute:
         if not int(b[nh.NLE_BL_HPMAX]):
             return None
         msg = text(obs["message"]).lower()
+        if self.terrain_view.stage is not None:
+            return self.terrain_view.key(obs, self.motion.mem[level])
+        if self.stair_source == (level, pos) and (
+            "can't go up here" in msg or "can't go down here" in msg
+        ):
+            self.bad_stairs.add(self.stair_source)
+            self.stair_source = None
+        if self.pack.phase:
+            action = self.pack.key(obs)
+            if action is not None:
+                return action
+        if self.dug is not None and "through thin air" in msg:
+            last_level, point = self.dug
+            self.motion.mem[last_level][point] = O + 19
+            self.dug = None
+        if self.dug is not None and any(
+            word in msg
+            for word in (
+                "too hard to dig",
+                "wall glows then fades",
+                "wall is undiggable",
+            )
+        ):
+            hard_level, point = self.dug
+            self.hard.setdefault(hard_level, set()).add(point)
+            self.dug = None
         if self.tele_target is not None:
-            if (
-                "override?" in msg
-            ):  # Only a checkpoint build can present this prompt; always accept the ordinary failure.
+            if "override?" in msg:
                 self.tele_target = None
                 self.cursor_mode = False
                 return ord("n")
@@ -174,12 +357,52 @@ class AscentRoute:
             ):
                 self.tele_target = None
         bag = inventory(obs)
-        amulet = next(((l, s) for l, s in bag if kind(s) == "amulet"), None)
+        amulets = [(l, s) for l, s in bag if kind(s) == "amulet"]
+        marked = next(((l, s) for l, s in amulets if "named sanctum" in s), None)
+        if marked:
+            self.amulet_marked = True
+        amulet = marked or (amulets[0] if amulets and not self.amulet_marked else None)
+        if self.naming is not None:
+            stage, letter, remaining = self.naming
+            if (
+                stage == "menu"
+                and b"What do you want to name?" in obs["tty_chars"].tobytes()
+            ):
+                self.naming = ("inventory", letter, remaining)
+                return ord("i")
+            if stage == "inventory" and "what do you want to name?" in msg:
+                self.naming = ("text", letter, remaining)
+                return letter
+            if stage == "text" and "what do you want to name" in msg:
+                k = remaining.pop(0)
+                if not remaining:
+                    self.naming = None
+                return k
+            self.naming = None
+            if any(obs["misc"]):
+                return 27
+        if (
+            amulet
+            and not self.amulet_marked
+            and not self.unknown_after_theft
+            and now >= self.next_naming
+            and not any(obs["misc"])
+        ):
+            # Mark the actual high priest's prize through the ordinary naming menu before any theft.
+            # Wizard clones can carry indistinguishable imitations; the individual name follows the real object.
+            self.naming = ("menu", amulet[0], [*map(ord, "sanctum"), 13])
+            self.next_naming = now + 5
+            return int(nh.Command.CALL)
         if not amulet:
+            if self.had_amulet and not self.amulet_marked:
+                self.unknown_after_theft = True
+            if self.had_amulet:
+                self.recovering = True
+                return self._recover(obs, bag, level, pos, now, msg)
             return None
+        self.had_amulet = True
+        self.recovering = False
         if depth == -5 and ("altar to" in msg or "altar dedicated to" in msg):
-            import re
-
             m = re.search(r"\((lawful|neutral|chaotic|unaligned)\) here", msg)
             if m and m[1] != {1: "lawful", 0: "neutral", -1: "chaotic"}.get(
                 int(b[nh.NLE_BL_ALIGN])
@@ -281,14 +504,63 @@ class AscentRoute:
         dangerous_illness = bool(
             int(b[nh.NLE_BL_CONDITION]) & (nh.BL_MASK_TERMILL | nh.BL_MASK_FOODPOIS)
         )
-        if dangerous_illness:
+        trouble = int(b[nh.NLE_BL_CONDITION])
+        if depth == -5 and not any(
+            "amulet of life saving" in raw and "being worn" in raw for _, raw in bag
+        ):
+            life = self._ability(bag, "amulet of life saving")
+            current_amulet = next(
+                (l for l, raw in bag if "amulet" in raw and "being worn" in raw), None
+            )
+            if life is not None:
+                if current_amulet is not None:
+                    return self.motion.queue(
+                        nh.Command.REMOVE, (("what do you want",), current_amulet)
+                    )
+                return self.motion.queue(
+                    nh.Command.PUTON, (("what do you want",), life)
+                )
+        if depth < -1 and any(
+            ("pick-axe" in raw or "mattock" in raw) and "weapon in hand" in raw
+            for _, raw in bag
+        ):
+            blade = next(
+                (
+                    self._ability(bag, name)
+                    for name in (
+                        "grayswandir",
+                        "excalibur",
+                        "frost brand",
+                        "fire brand",
+                        "silver saber",
+                        "long sword",
+                        "katana",
+                        "two-handed sword",
+                        "spear",
+                    )
+                    if self._ability(bag, name) is not None
+                ),
+                None,
+            )
+            if blade is not None:
+                return self.motion.queue(
+                    nh.Command.WIELD, (("what do you want",), blade)
+                )
+        if (
+            dangerous_illness
+            or depth < 0
+            and trouble & (nh.BL_MASK_BLIND | nh.BL_MASK_CONF | nh.BL_MASK_STUN)
+        ):
             horn = self._ability(bag, "unicorn horn")
-            if horn and self.tried.get((level, "horn"), -1) < now:
-                self.tried[level, "horn"] = now + 2
+            if horn and self.tried.get((level, "horn"), -1) <= now:
+                self.tried[level, "horn"] = now + 1
                 return self.motion.queue(
                     nh.Command.APPLY, (("what do you want",), horn)
                 )
-        if hp < maximum // 3 or dangerous_illness:
+        if (
+            hp < (maximum * 2 // 3 if depth == -5 else maximum // 3)
+            or dangerous_illness
+        ):
             heal = self._ability(bag, "of full healing") or self._ability(
                 bag, "of extra healing"
             )
@@ -307,6 +579,103 @@ class AscentRoute:
                 return self.motion.queue(
                     nh.Command.EAT, (("what do you want",), ration)
                 )
+        if depth > 0 and self.tried.get((level, "intercept"), -1) < now:
+            for y, x in sorted(
+                np.argwhere(np.isin(glyphs, DANGEROUS)), key=lambda p: distance(pos, p)
+            ):
+                dy, dx = int(y) - pos[0], int(x) - pos[1]
+                length = max(abs(dy), abs(dx))
+                if not 0 < length <= 6 or not (
+                    dy == 0 or dx == 0 or abs(dy) == abs(dx)
+                ):
+                    continue
+                delta = int(np.sign(dy)), int(np.sign(dx))
+                if any(
+                    0
+                    <= int(glyphs[pos[0] + k * delta[0], pos[1] + k * delta[1]])
+                    < nh.NUMMONS
+                    for k in range(1, length)
+                ):
+                    continue
+                which = (
+                    self._ability(bag, "wand of death")
+                    if self.motion._ray_safe(bag)
+                    else None
+                )
+                which = which or self._ability(bag, "wand of teleportation")
+                if which:
+                    self.tried[level, "intercept"] = now + 1
+                    if int(glyphs[y, x]) == WIZ:
+                        self.rodney[level] = int(y), int(x)
+                    return self.motion.queue(
+                        nh.Command.ZAP,
+                        (("what do you want",), which),
+                        (("direction",), ord(DIRECTIONS[delta])),
+                    )
+        if not any("of full healing" in raw for _, raw in bag):
+            action = self.pack.open(obs, "of full healing")
+            if action is not None:
+                return action
+        if depth > 0 and self.tried.get((level, "danger"), -1) < now:
+            hazard = self._ability(bag, "wand of teleportation")
+            if hazard is not None:
+                for delta, key in DIRECTIONS.items():
+                    y, x = pos[0] + delta[0], pos[1] + delta[1]
+                    if 0 <= y < glyphs.shape[0] and 0 < x < glyphs.shape[1]:
+                        mon = int(glyphs[y, x])
+                        if 0 <= mon < nh.NUMMONS and nh.permonst(mon).mname in (
+                            "mind flayer",
+                            "master mind flayer",
+                            "Yeenoghu",
+                            "Demogorgon",
+                        ):
+                            self.tried[level, "danger"] = now
+                            return self.motion.queue(
+                                nh.Command.ZAP,
+                                (("what do you want",), hazard),
+                                (("direction",), ord(key)),
+                            )
+        if np.any((glyphs >= nh.GLYPH_SWALLOW_OFF) & (glyphs < nh.GLYPH_WARNING_OFF)):
+            displacement = self._ability(bag, "wand of teleportation")
+            if displacement:
+                return self.motion.queue(
+                    nh.Command.ZAP,
+                    (("what do you want",), displacement),
+                    (("direction",), ord("h")),
+                )
+            return ord("h")
+        if -5 <= depth <= -1:
+            # A non-wishing wand's first recharge is safe. Teleportation opens a path through Astral crowds.
+            # Recharging a repeatedly recharged wand can make it explode.
+            names = (
+                ("wand of teleportation", "wand of death")
+                if depth == -5
+                else ("wand of death", "wand of teleportation")
+            )
+            for which in names:
+                empty = next(
+                    (
+                        l
+                        for l, raw in bag
+                        if which in raw
+                        and any(charge in raw for charge in ("(0:0)", "(1:0)"))
+                        and "unpaid" not in raw
+                    ),
+                    None,
+                )
+                if empty is None or self.tried.get((level, "charge", empty), -1) >= now:
+                    continue
+                charging = self._ability(bag, "of charging")
+                if charging:
+                    self.tried[level, "charge", empty] = now + 8
+                    return self.motion.queue(
+                        nh.Command.READ,
+                        (("what do you want",), charging),
+                        (("what do you want to charge",), empty),
+                    )
+                action = self.pack.open(obs, "of charging")
+                if action is not None:
+                    return action
         if depth == -5 and self.motion._ray_safe(bag):
             death = self._ability(bag, "wand of death")
             riders = [
@@ -411,6 +780,10 @@ class AscentRoute:
             orb = self._ability(bag, "orb of fate") or self._ability(
                 bag, "crystal ball"
             )
+            if gold is None:
+                action = self.pack.open(obs, "of gold detection")
+                if action is not None:
+                    return action
             known = self.tried.get((level, "detect"), -1)
             if now > known:
                 if gold:
@@ -435,7 +808,7 @@ class AscentRoute:
                 and level[0] == 1
                 and np.isin(
                     terrain[
-                        max(0, pos[0] - 5) : pos[0] + 6, max(0, pos[1] - 5) : pos[1] + 6
+                        max(0, pos[0] - 1) : pos[0] + 2, max(0, pos[1] - 1) : pos[1] + 2
                     ],
                     [O + 32, O + 34, O + 41],
                 ).any()
@@ -503,9 +876,46 @@ class AscentRoute:
                 for p in np.argwhere(np.isin(terrain, staircodes))
                 if (level, tuple(p)) not in self.bad_stairs
             ]
+            if level[0] == 1 and any(terrain[p] == O + 23 for p in targets):
+                # The inner Wizard's Tower ladders share a dungeon number with the outside maze.
+                targets = [p for p in targets if terrain[p] == O + 23]
+            if not targets:
+                view = self.terrain_view.start(level, now)
+                if view is not None:
+                    return view
             if pos in targets:
+                if direction == ">" and int(b[nh.NLE_BL_CONDITION]) & nh.BL_MASK_LEV:
+                    levitator = next(
+                        (
+                            (l, raw)
+                            for l, raw in bag
+                            if "levitation" in raw
+                            and (
+                                "on left" in raw
+                                or "on right" in raw
+                                or "being worn" in raw
+                            )
+                        ),
+                        None,
+                    )
+                    if levitator:
+                        return self.motion.queue(
+                            (
+                                nh.Command.REMOVE
+                                if "ring" in levitator[1]
+                                else nh.Command.TAKEOFF
+                            ),
+                            (("what do you want",), levitator[0]),
+                        )
+                    return ord(".")
                 self.stair_source = (level, pos)
                 return ord(direction)
+            if depth >= 16 and not any(
+                "of gain level" in raw and "cursed" in raw.split() for _, raw in bag
+            ):
+                action = self.pack.open(obs, "of gain level")
+                if action is not None:
+                    return action
             if not targets and (level, "map") not in self.tried:
                 mapping = self._ability(bag, "of magic mapping")
                 if mapping:
@@ -529,6 +939,25 @@ class AscentRoute:
                         return ord(">")
                     targets = [p]
         walking, diagonal, dis = self._field(obs, level, pos, terrain, bag)
+        if (
+            depth > 0
+            and level[0] == 1
+            and 1 <= level[1] <= 18
+            and self.tried.get((level, "rise"), -1) < now
+        ):
+            lift = next(
+                (
+                    l
+                    for l, raw in bag
+                    if "of gain level" in raw and "cursed" in raw.split()
+                ),
+                None,
+            )
+            if lift is not None and not any(0 <= dis[p] <= 9 for p in targets):
+                self.tried[level, "rise"] = now + 13
+                return self.motion.queue(
+                    nh.Command.QUAFF, (("what do you want",), lift)
+                )
         reachable = [p for p in targets if dis[p] >= 0 and p != pos]
         if reachable:
             p = min(reachable, key=lambda p: dis[p])
@@ -546,6 +975,43 @@ class AscentRoute:
                     for _, s in bag
                 )
                 wand = self._ability(bag, "wand of teleportation")
+                if wand is not None:
+                    raw = dict(bag)[wand]
+                    known_charges = re.search(r"\(\d+:(\d+)\)", raw)
+                    if known_charges and int(known_charges[1]) <= 4:
+                        wand = None
+                control_ring = self._ability(bag, "ring of teleport control")
+                worn = [
+                    (letter, raw)
+                    for letter, raw in bag
+                    if "on left" in raw or "on right" in raw
+                ]
+                if wand and not control and control_ring:
+                    if len(worn) < 2:
+                        return self.motion.queue(
+                            nh.Command.PUTON,
+                            (("what do you want",), control_ring),
+                            (
+                                ("ring-finger", "which hand"),
+                                ord(
+                                    "l"
+                                    if not any("on left" in raw for _, raw in worn)
+                                    else "r"
+                                ),
+                            ),
+                        )
+                    replaceable = next(
+                        (
+                            letter
+                            for letter, raw in worn
+                            if "free action" in raw and "cursed" not in raw.split()
+                        ),
+                        None,
+                    )
+                    if replaceable:
+                        return self.motion.queue(
+                            nh.Command.REMOVE, (("what do you want",), replaceable)
+                        )
                 if (
                     control
                     and wand
@@ -571,17 +1037,32 @@ class AscentRoute:
                 ),
                 None,
             )
-            if lift and level[1] > 1 and self.tried.get((level, "rise"), -1) < now:
+            if (
+                lift
+                and (level[1] > 1 or level == (1, 1))
+                and self.tried.get((level, "rise"), -1) < now
+            ):
                 self.tried[level, "rise"] = now + 25
                 return self.motion.queue(
                     nh.Command.QUAFF, (("what do you want",), lift)
                 )
         if (depth == -1 or depth > 0) and targets:
-            # The Earth portal may lie in a separate cavern. Dig toward the known target.
-            dest = targets[0]
-            step = self._dig_toward(obs, level, pos, dest, terrain, bag)
-            if step is not None:
-                return step
+            # A known upstairs may be across a closed door, boulder, or a diggable wall.
+            # Choose a complete route around hard walls before spending a limited digging charge.
+            if depth > 0:
+                step = self._through_walls(
+                    obs, level, pos, targets, terrain, bag, walking
+                )
+                if step is not None:
+                    return step
+            attempts = self.targets_seen.setdefault(level, {})
+            for dest in sorted(
+                targets, key=lambda p: (attempts.get(p, 0) // 15, distance(pos, p))
+            ):
+                step = self._dig_toward(obs, level, pos, dest, terrain, bag)
+                attempts[dest] = attempts.get(dest, 0) + 1
+                if step is not None:
+                    return step
         if -4 <= depth <= -1:
             t = self.thermal[level].target(dis, pos)
             if t is not None:
@@ -625,6 +1106,58 @@ class AscentRoute:
                     )
         return None
 
+    def _through_walls(self, obs, level, pos, targets, terrain, bag, walking):
+        can_dig = (
+            self._ability(bag, "wand of digging")
+            or self._ability(bag, "pick-axe")
+            or self._ability(bag, "dwarvish mattock")
+        )
+        if not can_dig:
+            return None
+        costs = np.full(terrain.shape, 9999, np.int16)
+        costs[(terrain >= O + 1) & (terrain <= O + 11)] = 10
+        costs[(terrain == 0) & (obs["glyphs"] == O)] = 12
+        costs[walking] = 1
+        costs[np.isin(terrain, [O + 15, O + 16])] = 3
+        costs[obs["glyphs"] == nh.GLYPH_OBJ_OFF + 447] = 8
+        for point in self.hard.get(level, ()):
+            costs[point] = 9999
+        costs[:, 0] = costs[:, -1] = 9999
+        costs[0, :] = costs[-1, :] = 9999
+        for point, timeout in self.tmp_block.get(level, {}).items():
+            if timeout > int(obs["blstats"][nh.NLE_BL_TIME]):
+                costs[point] = 9999
+        goals = set(targets)
+        prev = {pos: None}
+        best = {pos: 0}
+        heap = [(0, pos)]
+        while heap:
+            cost, here = heappop(heap)
+            if cost != best[here]:
+                continue
+            if here in goals:
+                while prev[here] is not None and prev[here] != pos:
+                    here = prev[here]
+                if here != pos:
+                    if costs[here] == 3:
+                        return self.motion._move(obs, terrain, level, pos, here, bag)
+                    return self._dig_toward(obs, level, pos, here, terrain, bag)
+                return None
+            for dy, dx in ((-1, 0), (0, -1), (0, 1), (1, 0)):
+                ny, nx = here[0] + dy, here[1] + dx
+                if not (0 <= ny < costs.shape[0] and 0 < nx < costs.shape[1]):
+                    continue
+                adj = ny, nx
+                price = int(costs[adj])
+                if price >= 9999:
+                    continue
+                nc = cost + price
+                if nc < best.get(adj, 100000):
+                    best[adj] = nc
+                    prev[adj] = here
+                    heappush(heap, (nc, adj))
+        return None
+
     def _dig_toward(self, obs, level, pos, dest, terrain, bag):
         dy, dx = np.sign(dest[0] - pos[0]), np.sign(dest[1] - pos[1])
         choices = []
@@ -635,6 +1168,8 @@ class AscentRoute:
                 continue
             tile = (pos[0] + yy, pos[1] + xx)
             if not (0 < tile[1] < terrain.shape[1] and 0 <= tile[0] < terrain.shape[0]):
+                continue
+            if tile in self.hard.get(level, set()):
                 continue
             if self.tmp_block.get(level, {}).get(tile, -1) > int(
                 obs["blstats"][nh.NLE_BL_TIME]
@@ -652,8 +1187,18 @@ class AscentRoute:
             return None
         _, _, tile, key = min(choices)
         self.last_action = (level, pos, tile)
+        boulder = int(obs["glyphs"][tile]) == nh.GLYPH_OBJ_OFF + 447
+        if boulder:
+            striking = self._ability(bag, "wand of striking")
+            if striking is not None:
+                return self.motion.queue(
+                    nh.Command.ZAP,
+                    (("what do you want",), striking),
+                    (("direction",), key),
+                )
         if (
-            0 < int(terrain[tile]) - O <= 11
+            boulder
+            or 0 < int(terrain[tile]) - O <= 11
             or terrain[tile] == 0
             and int(obs["glyphs"][tile]) == O
         ):
@@ -666,6 +1211,10 @@ class AscentRoute:
                     (l for l, s in bag if "wand of digging" in s and "(0:0)" in s), None
                 )
                 scroll = self._ability(bag, "of charging")
+                if empty and not scroll:
+                    action = self.pack.open(obs, "of charging")
+                    if action is not None:
+                        return action
                 if empty and scroll:
                     return self.motion.queue(
                         nh.Command.READ,
@@ -680,7 +1229,11 @@ class AscentRoute:
                     ):
                         continue
                     mon = int(obs["glyphs"][n])
-                    if 0 <= mon < nh.NUMMONS:
+                    if 0 <= mon < nh.NUMMONS and self.tmp_block.get(level, {}).get(
+                        n, -1
+                    ) < int(obs["blstats"][nh.NLE_BL_TIME]):
+                        self.last_action = (level, pos, n)
+                        self.moving_against_enemy = True
                         held_weapon = next(
                             (s for _, s in bag if "weapon in hand" in s), ""
                         )
@@ -700,6 +1253,7 @@ class AscentRoute:
                             )
                         return ord(char)
             if dig or pick:
+                self.dug = (level, tile)
                 return self.motion.queue(
                     nh.Command.ZAP if dig else nh.Command.APPLY,
                     (("what do you want",), dig or pick),

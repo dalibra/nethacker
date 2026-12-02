@@ -44,8 +44,6 @@ def name(raw):
 
 def kind(raw):
     s = name(raw)
-    if re.match(r"orb of fate\b", s):
-        return "orb"
     if re.match(r"candelabrum\b", s):
         return "holder"
     if re.match(r"(?:bell of opening|silver bell)\b", s):
@@ -97,8 +95,6 @@ class Endgame:
         self.portal_search = {}
         self.previous = None
         self.pending_stair = None
-        self.cursed_objects = set()
-        self.curing = None
 
     def observe(self, obs, message=None):
         b = obs["blstats"]
@@ -125,29 +121,6 @@ class Endgame:
                 self.portal_search[level] = PortalSearch(depth, obs["glyphs"].shape)
             self.portal_search[level].visit(pos, int(b[nh.NLE_BL_TIME]), msg)
         if level[0] == 1:
-            if "runes appear scrambled" in msg:
-                self.cursed_objects.add("book")
-                self.bell_when = None
-            if "at least one of your artifacts is cursed" in msg:
-                self.bell_when = None
-                self.cursed_objects.update(
-                    k
-                    for _, s in inventory(obs)
-                    if (k := kind(s)) in ("holder", "bell")
-                    and not re.search(r"\b(?:uncursed|blessed)\b", s)
-                )
-            if self.curing and any(
-                marker in msg
-                for marker in (
-                    "light blue",
-                    "glows amber",
-                    "like someone is helping",
-                    "universal oneness",
-                )
-            ):
-                self.cursed_objects.discard(self.curing)
-                self.curing = None
-                self.bell_when = None
             if (
                 "you feel a strange vibration" in msg
                 or "there is a vibrating square here" in msg
@@ -314,14 +287,12 @@ class Endgame:
                     (bell, bell_text),
                     (book, book_text),
                 )
-                if is_cursed(s) or kind(s) in self.cursed_objects
+                if is_cursed(s)
             ),
             None,
         )
         if cursed is not None:
-            target_kind = kind(dict(inventory(obs))[cursed])
             if "holy water" in bag:
-                self.curing = target_kind
                 return available(Intent("dip", cursed, second=bag["holy water"][0][0]))
             scroll = next(
                 (
@@ -331,18 +302,7 @@ class Endgame:
                 ),
                 None,
             )
-            if scroll:
-                self.curing = target_kind
-                return available(Intent("uncurse", scroll))
-            ordinary = next(
-                (l for l, s in bag.get("remove curse", ()) if not is_cursed(s)), None
-            )
-            if ordinary:
-                if "weapon in hand" not in dict(inventory(obs))[cursed]:
-                    return available(Intent("wield", cursed))
-                self.curing = target_kind
-                return available(Intent("uncurse", ordinary))
-            return None
+            return available(Intent("uncurse", scroll)) if scroll else None
         if not lit:
             return available(Intent("light", holder))
         if (
@@ -385,8 +345,6 @@ class Endgame:
             )
         elif v in ("read", "uncurse"):
             command, prompt = nh.Command.READ, ("what do you want to read",)
-        elif v == "wield":
-            command, prompt = nh.Command.WIELD, ("what do you want to wield",)
         elif v == "wear amulet":
             command, prompt = nh.Command.PUTON, ("what do you want to put on",)
         elif v == "offer":
@@ -414,7 +372,7 @@ class Endgame:
             # On water or a fountain, decline the terrain choice to reach inventory water.
             if "dip" in msg and "?" in msg and ("fountain" in msg or "pool" in msg):
                 msg = send(ord("n")).lower()
-            if "what do you want to dip" in msg and " into?" in msg:
+            if "what do you want to dip into" in msg:
                 msg = send(intent.second).lower()
         self.observe(current(), msg)
         # Retry only after time has passed. The successful read may take several game turns.
