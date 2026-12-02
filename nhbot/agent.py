@@ -468,6 +468,10 @@ class Agent:
     def update(self, observation, additional_action_iterator=None):
         self._observation = observation
         done = self.update_message_and_popup(observation)
+        self.global_logic.endgame.observe(observation, self.single_message)
+        if jf_config.QUEST_POISON and hasattr(self, 'blstats'):
+            from .quest_food import note_message
+            note_message(self, self.single_message or '')
         # TC_ROUTE (power_route.py): TC prompts, the tengu intrinsic and read effects are learned before the prompt
         # handling below answers them
         power_route.note_message(self)
@@ -525,6 +529,14 @@ class Agent:
                 power.note_wish(self, text)
                 self.step(text[0], iter(text[1:] + '\r'))
                 return
+            elif ('To what level do you want to teleport?' in self.single_message
+                  and getattr(self, '_quest_branch_destination', None) in (1, 6)
+                  and self.blstats.dungeon_number == 3 and self._text_prompt_escapes == 0):
+                self._text_prompt_escapes += 1
+                target = str(self._quest_branch_destination)
+                self.log(f'QUEST choosing Home {target} for the controlled level teleport')
+                self.step(target, iter('\r'))
+                return
             elif jf_config.LEVELPORT_DEEP and 'To what level do you want to teleport?' in self.single_message and \
                     hasattr(self, 'blstats') and self.blstats.dungeon_number in (0, 1) and \
                     self._text_prompt_escapes == 0:
@@ -533,9 +545,16 @@ class Agent:
                 # level (bottom-1) when that is shallower. 50 is the top of the progress table (Dlvl 51 is not in
                 # it: harness wr2-unknown seeds 5 and 11 landed on 51 and scored only their Valley). ESC cancels the
                 # teleport, and a level teleporter is used up before it asks.
-                self.log('LEVELPORT controlled level teleport: asking for level 50')
+                from .quest_kit import levelport_target
+                target = levelport_target(self)
                 self._text_prompt_escapes += 1   # one answer per prompt; a re-ask falls back to ESC
-                self.step('5', iter('0\r'))
+                if target is None:
+                    self.log('LEVELPORT no known destination advances the quest')
+                    self.step(A.Command.ESC)
+                else:
+                    self.log(f'LEVELPORT controlled level teleport: asking for level {target}')
+                    answer = str(target) + '\r'
+                    self.step(answer[0], iter(answer[1:]))
                 return
             elif jf_config.GENOCIDE_POLICY and ('do you want to genocide' in self.single_message or
                                                 'class of monsters do you wish to genocide' in self.single_message):
@@ -588,7 +607,7 @@ class Agent:
             return
         self._teleport_prompt_escapes = 0
 
-        if b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
+        if not getattr(self, '_endgame_dialogue', False) and b'[yn]' in bytes(observation['tty_chars'].reshape(-1)):
             # a foocubus: don't let it put a (maybe cursed: levitation strands a dive) ring on us
             if 'Would you wear it for me?' in self.single_message:
                 self.type_text('n')
@@ -1030,6 +1049,10 @@ class Agent:
 
         mask = utils.isin(self.glyphs, G.FLOOR, G.STAIR_UP, G.STAIR_DOWN, G.DOOR_OPENED, G.TRAPS,
                           G.ALTAR, G.FOUNTAIN)
+        # The Valkyrie levels contain broad frozen lakes. Ice is ordinary walkable terrain;
+        # the water/lava pass below also handles previously seen ice that has melted.
+        if level.dungeon_number == Level.QUEST:
+            mask |= self.glyphs == SS.S_ice
         level.walkable[mask] = True
         level.seen[mask] = True
         level.objects[mask] = self.glyphs[mask]
@@ -3100,7 +3123,11 @@ class Agent:
         # TODO: read intrinsics
         if self.character.race != Character.ORC and permonst.mflags1 & MON.M1_POIS != 0 and not starving and \
                 not poison_ok:
-            return False
+            if not jf_config.QUEST_POISON:
+                return False
+            from .quest_food import can_risk
+            if not getattr(self, '_quest_poison_res', False) and not can_risk(self, monster_id):
+                return False
 
         # TODO: read intrinsics
         if permonst.mflags1 & MON.M1_ACID != 0 and not starving:

@@ -31,6 +31,7 @@ from .character import Character
 from .exceptions import AgentPanic
 from .glyph import C, G, MON, SS, Hunger
 from .level import Level
+from .quest_route import ValkyrieQuest
 from .item import Item, flatten_items
 from .strategy import Strategy
 
@@ -45,7 +46,8 @@ PORTAL = frozenset({SS.S_magic_portal})
 GEHENNOM = 1
 MAIN_LINE = (Level.DUNGEONS_OF_DOOM, GEHENNOM)
 
-PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance')
+PORTAL_MESSAGES = ('telepathic message', 'pleading for help', 'demanding your attendance',
+                   "couldn't quite make out that last message")
 
 # XP gate: while XL < REQUIRED_XL[depth of the next level], the current level is explored
 # fully first (items + XP), within FULL_EXPLORE_TURNS. Dlvl 1-4 are always explored fully.
@@ -395,7 +397,6 @@ RAVEN_HOLD_IDLE = 6            # turns with nothing next to us / hurting us befo
 # we drown on the spot. base3 lost 7 Medusa digs this way ('You sink like a rock', no 'try to crawl out'). Dig a
 # wet square only with DROWN_GUARD_EXITS such squares around it: walk to one if the ground is the problem, wait
 # on Elbereth up to DROWN_GUARD_WAIT turns if monsters are.
-SHORE_BUFFER = False
 DROWN_GUARD = False
 DROWN_GUARD_EXITS = 2
 DROWN_GUARD_WAIT = 15
@@ -879,6 +880,7 @@ def _hold_loop(func):
 class DiveLogic:
     def __init__(self, agent):
         self.agent = agent
+        self.quest_route = ValkyrieQuest(self)
         self.portal_level = None       # (dnum, lnum) of the Quest portal level
         self.visited_quest = False
         self.quest_arrival = None      # (y, x) of the portal on the Quest home level
@@ -1343,6 +1345,7 @@ class DiveLogic:
             if jf_config.VALLEY_WALK:
                 self.walker.update()
 
+        self.quest_route.observe()
         msg = agent.message
         if level.dungeon_number == Level.DUNGEONS_OF_DOOM and any(m in msg for m in PORTAL_MESSAGES):
             if self.portal_level != key:
@@ -1744,6 +1747,9 @@ class DiveLogic:
         level = agent.current_level()
         dnum = level.dungeon_number
 
+        if self.quest_route.plan() or agent.global_logic.quest_training.survey():
+            return
+
         # the Valley rests on its '<' (valley_step), one step from the castle
         if self.in_valley() and not self._valley_misplaced:
             self._task('valley')
@@ -2075,6 +2081,30 @@ class DiveLogic:
             max_wet = min(wet) if wet else None
         self._max_wet_cache = (turn, key, max_wet)
         return max_wet
+
+    def _shore_action(self, max_wet):
+        """Give temporary occupants time to clear a nearby, flood-free dig site."""
+        agent = self.agent
+        if not max_wet or not self.on_medusa_level() or self._in_own_pit() or agent.character.prop.blind:
+            return None
+        bl = agent.blstats
+        if bl.hitpoints < bl.max_hitpoints * 0.5 or not self._elbereth_possible():
+            return None
+        if getattr(self, '_shore_waits', 0) >= 16:
+            return None
+        level = agent.current_level()
+        occupied_floor = agent.monster_tracker.monster_mask & utils.isin(level.objects, PLAIN_FLOOR)
+        if not occupied_floor.any():
+            return None
+        live = agent.bfs()
+        cleared = agent.bfs(open_mask=occupied_floor)
+        # Compare this turn's routes with the exact same doors, pools and boulders
+        # after the occupants move. A separate island cannot trigger a wait here.
+        candidates = (live < 0) & (cleared > 0) & (cleared <= 6)
+        for pos in zip(*candidates.nonzero()):
+            if self._diggable_spot(*pos, max_wet=0):
+                return 'shore_wait', pos
+        return None
 
     def _near_hostiles(self, radius=2):
         agent = self.agent
@@ -3517,7 +3547,9 @@ class DiveLogic:
     def dig_first(self):
         """Preempts fight2 while diving with a digging tool: finish the hole rather than walk to a fight."""
         agent = self.agent
-        if not DIG_FIRST or not self.diving:
+        if not DIG_FIRST or not self.diving or (
+                (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay())
+                and agent.blstats.hitpoints * 2 >= agent.blstats.max_hitpoints):
             yield False
         level = agent.current_level()
         if level.key() in self.undiggable or level.dungeon_number not in MAIN_LINE or \
@@ -3614,6 +3646,10 @@ class DiveLogic:
             agent.log(f'DIVE Elbereth to scare {[m[3].mname for m in monsters[:3]]} before walking to a dig square')
             agent.engrave('Elbereth')
             return
+        if what == 'shore_wait':
+            self._shore_waits = getattr(self, '_shore_waits', 0) + 1
+            agent.log(f'DIVE dry floor behind moving monsters at {arg}: holding for a clear route')
+            what = 'wait'
         if what == 'wait':
             # DROWN_GUARD: monsters stand on the squares a flooded digger would crawl out to; on Elbereth they flee
             if not agent.character.prop.blind and (agent.inventory.engraving_below_me or '').lower() != 'elbereth' \
@@ -3710,11 +3746,6 @@ class DiveLogic:
                     if 'In what direction?' in agent.single_message:
                         agent.direction(d)
             return
-        if what == 'zap':
-            divert = self._before_shore_dig()
-            if divert is not None:
-                self._escape_act(divert)
-                return
         if what == 'zap':
             key = level.key()
             spot = (agent.blstats.y, agent.blstats.x)
@@ -3830,6 +3861,9 @@ class DiveLogic:
         if tool is None:
             return None
         max_wet = self._dig_max_wet()
+        shore = self._shore_action(max_wet)
+        if shore is not None:
+            return shore
         up = self._medusa_reroll_stairs(max_wet)
         if up is not None:
             return ('reroll', up)
@@ -6053,44 +6087,6 @@ class DiveLogic:
         # it is hostile now: re-list the monsters so the fight logic takes over
         agent.monster_tracker.on_panic()
 
-    def _before_shore_dig(self):
-        """Check for an actual landing square before committing to either kind of hole."""
-        agent = self.agent
-        level = agent.current_level()
-        bl = agent.blstats
-        if level.dungeon_number != Level.DUNGEONS_OF_DOOM or not (20 <= bl.depth <= 28):
-            return None
-        y, x = bl.y, bl.x
-        blind = agent.character.prop.blind
-        if not blind:
-            return None
-        wet = self._wet_neighbours(y, x)
-        if not wet and not (blind and self.on_medusa_level()):
-            return None
-        free = self._crawl_exits(y, x)
-        needed = 2 if SHORE_BUFFER and (blind or agent.get_visible_monsters()) else 1
-        if free >= needed:
-            return None
-        freeze = self._freeze_action()
-        if freeze is not None:
-            return freeze
-        now = bl.time
-        duration = now - self._drown_wait_since(y, x)
-        if not blind and now >= self._dig_walk_blocked_until:
-            # One extra moat neighbour still beats guaranteed drowning on this square.
-            target = self._dig_walk_target(min(8, wet + 2), min_exits=needed)
-            if target is not None:
-                return ('step', target)
-        if now >= self._medusa_reroll_blocked_until and self._medusa_rerolls < 4:
-            up = self._raven_up_stairs()
-            if up is not None and (up == (y, x) or not blind):
-                return ('reroll', up)
-        if duration < 24:
-            if blind:
-                return self._blind_hold() or ('wait', None)
-            return ('wait', None)
-        return None
-
     def _crawl_exits(self, py, px, count_monsters=True):
         """Adjacent squares a flooded digger could crawl out to (hack.c crawl_destination: goodpos -- land, no
         monster -- and no diagonal squeeze between two rock squares). With none, a hole that fills with water
@@ -6309,6 +6305,10 @@ class DiveLogic:
                 return True
             # ... else take the square with the fewest wet neighbours
             wet = [self._wet_neighbours(*p) for p in floor if self._diggable_spot(*p, max_wet=8)]
+            shore = self._shore_action(min(wet)) if wet else None
+            if shore is not None:
+                self._escape_act(shore)
+                return True
             up = self._medusa_reroll_stairs(min(wet) if wet else None) if tool is not None else None
             if up is not None:
                 self._medusa_reroll(up)
@@ -6365,10 +6365,6 @@ class DiveLogic:
             self.dig_with_tool(tool)
             return True
         if self.rest_if_hurt():
-            return True
-        divert = self._before_shore_dig()
-        if divert is not None:
-            self._escape_act(divert)
             return True
         agent.log(f'DIVE zapping {wand.text!r} down')
         agent.zap(wand, '>')
@@ -6552,10 +6548,6 @@ class DiveLogic:
         agent = self.agent
         key = agent.current_level().key()
         spot = (agent.blstats.y, agent.blstats.x)
-        divert = self._before_shore_dig()
-        if divert is not None:
-            self._escape_act(divert)
-            return
         if DIG_BOULDER_FIX and self._boulder_blocks_dig(key, spot):
             return
         if self._elbereth_before_digging():
@@ -8253,9 +8245,11 @@ class DiveLogic:
         empty or down to <= 1 charge -- or None."""
         agent = self.agent
         scroll = wand = None
+        charges = 0
         for it in agent.inventory.items:
             if it.category == nh.SCROLL_CLASS and it.is_unambiguous() and it.object == self._CHARGING and \
                     it.status != Item.CURSED and 'unpaid' not in (it.text or ''):
+                charges += it.count
                 scroll = scroll or it
             elif it.is_wand() and it.is_unambiguous() and it.object == O.from_name('digging', nh.WAND_CLASS) and \
                     it.text not in self._deep_charge_refused:
@@ -8264,6 +8258,11 @@ class DiveLogic:
                     wand = wand or it
         if scroll is None or wand is None:
             return None
+        if charges == 1:
+            from . import tele_route
+            wishing = tele_route.wishing_wand(agent)
+            if wishing is not None and not tele_route._recharged(agent, wishing):
+                return None
         return (scroll, wand)
 
     def _deep_items_plan(self):
