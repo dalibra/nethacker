@@ -6,11 +6,6 @@ JF_CFG, so submissions always run these defaults.
 import json
 import os
 
-QUEST_KIT = False
-QUEST_ARMOR = False
-QUEST_POISON = False
-QUEST_TRAVEL_WISH = ''
-
 # Fixes that change the levelling tour. Split by WHEN they first change a game:
 # LATE: only at a specific hazard (gas spore next to the pet, cockatrice corpse, passive-damage
 #   monster, deadly status, empty wand) -- the elite's early game is untouched until then.
@@ -805,7 +800,7 @@ ROUTE_GLOVES_FIX = True
 # known wand of striking or opening goes in by the front -- a boulder pushed onto the drawbridge span (or a cold ray),
 # the bridge destroyed/lowered from (03,08), the soldiers held at (04,08) as they come over the span one at a time,
 # then along row 08 to the throne room. The castle depth is already scored: a death here costs nothing.
-FRONT_DOOR = True
+FRONT_DOOR = False
 # FRONT_V3 (front-strong lane, castle_front.py; needs FRONT_DOOR): the front door for a strong kit. After the bridge
 # opens we hold the west maze's mouth (-2,10) -- the only square from which the courtyard's single exit (-1,10) is
 # the one castle-side neighbour (sp_lev.c walkfrom carves odd cells; the diagonals are wall), no water beside it --
@@ -813,7 +808,7 @@ FRONT_DOOR = True
 # are next to us; then in along row 08 (back to the mouth when badly hurt west of the hallway), and on to the wand:
 # the locked door (32,04)/(32,12), a hallway, the corner towers; the chest under the burned Elbereth and the cursed
 # scare monster scroll is forced open, the wand taken and engrave-tested (the wish: WISH_TELEPORT_ROUTE).
-FRONT_V3 = True
+FRONT_V3 = False
 
 # Never dig or zap digging down on a staircase (rescue agent, 78a30e1; ported by hand for train 2): the square
 # under '@' is unknown on arrival, so _diggable_spot took the arrival '<' for floor, and a wand of digging
@@ -1390,7 +1385,7 @@ GRIND_SESSILE = False
 # prayer. prep/readiness.py turns those lines into the READINESS metric. prep_log.py only reads state (never steps,
 # never draws a random number); runs with it on replay the flag-off games byte-identically. A no-op in the arena
 # (agent.log writes nothing without JF_LOG_DIR).
-PREP_LOG = True
+PREP_LOG = False
 
 # ---------------------------------------------------------------------------------------------------------------------
 # PREP track (prep lane, all off): a better-prepared character at the castle -- measured by READINESS (prep-metric's
