@@ -71,6 +71,8 @@ class Bot:
         return self._drivers[module_name]
 
     def reset(self, initial_observation):
+        self._expedition = None
+        self._deep_journey = None
         self._ascent_route = None
         self._artifact_loot = None
         self._tower_route = None
@@ -98,6 +100,28 @@ class Bot:
         self._driver.reset(initial_observation)
 
     def act(self, observation):
+        if self._driver is not None and self._probe is None:
+            branch, floor = map(int, observation['blstats'][23:25])
+            carrying_holder = b'7 candles attached' in observation['inv_strs'].tobytes().lower()
+            if self._expedition is None and (branch == 6 or carrying_holder):
+                raw = observation['inv_strs'].tobytes().lower()
+                if b'orb of fate' in raw and (b'silver bell' in raw or b'bell of opening' in raw):
+                    from nhbot.tower_expedition.tower_junction import TowerExpedition
+                    self._expedition = TowerExpedition()
+                    from nhbot import jf_config
+                    scout = self._driver._agent
+                    known = dict(scout.inventory.item_manager.glyph_to_object)
+                    previous_prayer = scout.last_prayer_turn, scout.prayer_failed, scout.prayer_hold_until
+                    self._driver.reset(observation)
+                    fighter = self._driver._agent
+                    fighter.last_prayer_turn, fighter.prayer_failed, fighter.prayer_hold_until = previous_prayer
+                    fighter.inventory.item_manager.glyph_to_object.update(known)
+                    fighter.inventory.item_manager.object_to_glyph.update({obj: glyph for glyph, obj in known.items()})
+                    self._expedition.identifications.update(known)
+                    jf_config.QUEST_KIT = jf_config.QUEST_ARMOR = False
+                    jf_config.VALLEY_LOTTERY = False
+            if self._expedition is not None:
+                return self._expedition.act(observation, self._driver)
         from nhbot import jf_config
         if self._driver is not None and self._probe is None and (self._probe_ident or '').startswith('val') and not jf_config.QUEST_KIT:
             message = bytes(observation['message']).lower()

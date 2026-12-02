@@ -118,6 +118,9 @@ class ValkyrieQuest:
 
     def wants_portal(self):
         a = self.agent
+        items = a.last_observation['inv_strs'].tobytes().lower()
+        if a.blstats.dungeon_number in (1, 6) and (b'silver bell' in items or b'bell of opening' in items):
+            return False
         return (a.character.role == Character.VALKYRIE and a.blstats.experience_level >= 14
                 and "bell" not in self.carry and a.blstats.time >= self.rejected_until
                 and self._main_target() is not None)

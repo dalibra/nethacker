@@ -254,6 +254,9 @@ class ItemManager:
     @utils.copy_result
     @functools.lru_cache(1024 * 1024)
     def parse_text(text, category=None, glyph=None):
+        if 'candelabrum' in text.lower():
+            text = re.sub(r' \((?:no|[1-7]) candles?( attached|, lit)\)',
+                          lambda m: ' (lit)' if m[1] == ', lit' else '', text)
         assert glyph is None or nh.glyph_is_normal_object(glyph), glyph
 
         if category is None and glyph is not None:
