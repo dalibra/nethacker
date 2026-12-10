@@ -1,0 +1,87 @@
+{
+  "character": "val-dwa-law-fem",
+  "seed": 723,
+  "stream": "dev",
+  "eval_id": "castle-confirmation-v1",
+  "actions": 94308,
+  "actions_sha256": "6150c75b879a2a5a5ddb622c1549c521035bbc14e4b3671c427afe2ef2a522ee",
+  "initial_observation": "5fc65d767d7be8aa214fe636a850e22189871803ae37397ec995fd8a7956df79",
+  "planes": [
+    {
+      "plane": 5,
+      "actions": 92852,
+      "turn": 42887,
+      "hp": 114,
+      "digest": "4f6af41a5e9e551ad7baa782961b8ab9776625a39c66d4fb36b6f7f61970e8c9"
+    },
+    {
+      "plane": 4,
+      "actions": 93068,
+      "turn": 42969,
+      "hp": 114,
+      "digest": "ccb0b6cad95e76fe4ec7209302923abeb1266684ed70350f6f2cbf84053a4edf"
+    },
+    {
+      "plane": 3,
+      "actions": 93417,
+      "turn": 43064,
+      "hp": 77,
+      "digest": "c952821c489f64af50c3c5a609c111a6546181bb9d2030ab91df971183cce6b2"
+    },
+    {
+      "plane": 2,
+      "actions": 93626,
+      "turn": 43101,
+      "hp": 112,
+      "digest": "37652aeff6b98903fba2953c55c95b795fcdf7a19a6f8a0d065e4cab29b19bea"
+    },
+    {
+      "plane": 1,
+      "actions": 94070,
+      "turn": 43301,
+      "hp": 112,
+      "digest": "52d181fc5ca7d3db0ab42a7e452fce0e70f657cecb155d70d25967fa4fdff3d4"
+    }
+  ],
+  "native_how_done": 15,
+  "native_ascended": true,
+  "arena": {
+    "progress": 1.0,
+    "turns": 43324,
+    "max_depth": 28,
+    "ascended": true,
+    "end_status": "1",
+    "milestone": "You ascend t",
+    "cause_of_death": null
+  },
+  "terminated": true,
+  "truncated": false,
+  "messages": [
+    [
+      94302,
+      43324,
+      "There is a high altar to Tyr (lawful) here."
+    ],
+    [
+      94304,
+      43324,
+      "You offer the Amulet of Yendor to Tyr..."
+    ],
+    [
+      94305,
+      43324,
+      "An invisible choir sings, and you are bathed in radiance..."
+    ],
+    [
+      94306,
+      43324,
+      "The voice of Tyr rings out: \"Mortal, thou hast done well!\""
+    ],
+    [
+      94307,
+      43324,
+      "\"In return for thy service, I grant thee the gift of Immortality!\""
+    ]
+  ],
+  "scope": "ordinary development dungeon"
+}

@@ -1,8 +1,10 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-provisioned-tower",
+  "name": "generalist-valkyrie-expedition",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@2d7b3fbd7e842bb13f1045eec48a447ed8548cd7",
+    "github.com/vkurenkov/nethacker@905f5ee7d9b6c7744204906600fb86a497f97164",
     "github.com/dalibra/nethacker@3bde6fc64d01d1ec693ccf6fb53634fc43f2dfa4",
     "github.com/dalibra/nethacker@e7e61912e7170ed6508fe1ab5558cecb873cbfa1",
     "github.com/dalibra/nethacker@dc7b687f9e44dd0acb577ef8ed81b64f23bfb00a",
@@ -34,7 +36,35 @@
     "github.com/IlyaBolkisev/nethacker@1d149f71e2f932c85984dd1686bc3a6132ed4601",
     "github.com/IlyaBolkisev/nethacker@be9cdf41f992604c6d95702640e36f36b922714e",
     "github.com/IlyaBolkisev/nethacker@baf1b1ca9ea4f5f0ef8187c19024d5d635c08738",
-    "github.com/IlyaBolkisev/nethacker@5794a6911f54b4ffa3bb146e6a919196667249f6"
+    "github.com/IlyaBolkisev/nethacker@5794a6911f54b4ffa3bb146e6a919196667249f6",
+    "github.com/daglar-dragomirov/nethacker@a368786dc2650f8cd878b1226ac5815e719f164d",
+    "github.com/zarutskiysy/nethack@f3a2a428f4180dd02520b858fbd6feba035a792b",
+    "github.com/daglar-dragomirov/nethacker@03753a61ac43552e2f238a65b2e628c17fc158cb",
+    "github.com/daglar-dragomirov/nethacker@e9b0cf94a72e60394086a949b5d6b4a0efb51876",
+    "github.com/daglar-dragomirov/nethacker@0fb5d2562377cd6ba9a1d9aaacee4b73bd8c26a2",
+    "github.com/daglar-dragomirov/nethacker@aef85a68c139c42db7af1db886d3bae0f8ddd08e",
+    "github.com/daglar-dragomirov/nethacker@95ca5641b1c7daf8641aa105adeb342863296f61",
+    "github.com/AlexWortega/nethacker@cc24e8a74277afa3c6300b53955cdc8f93484785",
+    "github.com/CleverShovel/nethacker@0e6841c772e8e27a2825365bc807da0ab8e1389e",
+    "github.com/CleverShovel/nethacker@911c9493762a36cb20e806a132f351d290334644",
+    "github.com/CleverShovel/nethacker@f1e91538ee7f702a7f4618c9ea069f032880df2c",
+    "github.com/DT6A/nethacker@070aea3c878c9ff54c9c109520fb82ad3af47e63",
+    "github.com/DT6A/nethacker@3e64892a95c530d49010ffe4f7ed3a24bbbcae68",
+    "github.com/DT6A/nethacker@448d8d679f8eb194a26e984a85c0a81a7cf8c5d0",
+    "github.com/DT6A/nethacker@4f9b9e913f1dde0cbd710e9d92a17aac62beb7c0",
+    "github.com/DT6A/nethacker@58f484cac15edc93b92170140bf04aeefb39fdd9",
+    "github.com/DT6A/nethacker@751f31dcff9ec937fd1659d5690c99661f233773",
+    "github.com/DT6A/nethacker@7a341b7450c004ddebee26e52364be552562eea4",
+    "github.com/DT6A/nethacker@e97fc7d62eca684a7820d20570937828d2539228",
+    "github.com/DT6A/nethacker@eeffe21ea6e69027423dbc155ae977811214be54",
+    "github.com/HalcyonForest/nethacker@6fa1dfd2afb35b6fa6299c5e5d7cc4d0c7d731f6",
+    "github.com/Luab/nethacker@a783b6dcd62efde66493eeef80faf855604c7566",
+    "github.com/alexeyshmelev/nethacker@1fc7508ac9c304d027bde9bd9a59c44ce3dc4826",
+    "github.com/artfawl/nethacker@9f41c5e6883c415ff0522b5635215363f52939c4",
+    "github.com/eL1fe/nethacker@012dce4eef00fb92e814e2aa5a405c1eed015e96",
+    "github.com/eL1fe/nethacker@bd8cb7c0ea025239949a13139a85087c356bc825",
+    "github.com/kefirski/nethacker@91cc604d54aec632e67f8f21680319ac7e77a2fd",
+    "github.com/tabt/nethacker@16a066e5fa53836537979ed1ae0dc067b283ad1a"
   ],
   "influences": [
     "github.com/CleverShovel/nethacker@0d1fb22498024cdcac06be9d15d0f70e8cae803c",
@@ -73,7 +103,11 @@
     "github.com/vlomshakov/nethacker@21db872529ff794a3daf14174f20fe92b2a2b2cf",
     "github.com/vlomshakov/nethacker@3488fcf091486bd983eec338c4cfefd395f1d496",
     "github.com/vlomshakov/nethacker@8b492ce95e6988b0eae2de84aef1379f885a1306",
-    "github.com/vlomshakov/nethacker@9ef4063cf36fa1d26416d11e83ef7fb1575e9ada"
+    "github.com/vlomshakov/nethacker@9ef4063cf36fa1d26416d11e83ef7fb1575e9ada",
+    "github.com/HalcyonForest/nethacker@6fa1dfd2afb35b6fa6299c5e5d7cc4d0c7d731f6",
+    "github.com/daglar-dragomirov/nethacker@f46ee85932d43e5054e006645652c7ad8a31e77f",
+    "github.com/daglar-dragomirov/nethacker@42ef6b18328f400ca5733c3bc82b7ebf5e2ae7c0",
+    "github.com/vkurenkov/nethacker@069aea065c26e8665a794b8d8ebb11ed05234b9a"
   ],
   "entrypoint": "bot.py"
 }

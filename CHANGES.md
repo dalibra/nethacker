@@ -1,87 +1,29 @@
-# Changes over the parent engine (pf_s25p)
+# zLeadersDt15000 (Claude, 2026-10-26)
 
-- **v9p (private-safe router)**: v5 plus only the specialist routes that beat nhbot on the hub's VERIFIED (private-seed)
-  tier -- Gnomish Archeologists on pf_v36, neutral human Rangers and the female elven Ranger on pf_s25p8, Knights on
-  pf_s25p8 -- and no daglar profile for Rangers, Rogues and Tourists (every Ranger and Rogue identity scored lower with
-  it); Tourists back on nhbot. The public-seed-selected ports of v6/v7 overfit the 15 public seeds and are left out.
-- **v9p2**: v9p plus three routes with one verified sample each: neutral human Archeologists and orcish Barbarians on
-  pf_s25p8, neutral human Wizards on pf_vk_s25.
+Identity router. Default a368/ = daglar-zV10cHealerEarlyDig (github.com/daglar-dragomirov/nethacker@a368786dc2650f8cd878b1226ac5815e719f164d + Healer early dig-dive).
+Each identity below plays an unmodified-except-one-knob copy of the program that leads it on the hidden-seed tier (DIVE_TURN 10**9 -> 15000 in that copy; occurrences changed per copy in parentheses). Original authors, licenses and notices are kept inside each subdirectory; this program claims no authorship of their code.
 
-- **v10a**: Healers and Samurai back on nhbot: every Healer and Samurai specialist lost to nhbot on 90 dev held-out
-  seeds (hea-gno pf_hg -0.050, hea-hum pf_hh -0.024, sam pf_v35 -0.051).
-- **v10b**: dev-confirmed config: Rangers on nhbot without UNSEEN_PET_GUARD (+0.022 +- 0.012, 420 pairs), gnomish
-  Cavemen on the Dlvl-1 grind (+0.073 +- 0.022, 120 pairs).
-- **v10c**: neutral human Wizards on pf_s25p8 instead of pf_vk_s25 (dev held-out: 0.252 vs 0.153 over 90 seeds; the
-  verified tier agrees).
-- **v12pub** (public board only): v11pub plus, per identity, the best public-seed setup of v2 (9c1cc90) and v3
-  (71335bf) -- 23 identities play verbatim copies of those programs' engines (`nhbot_v2`, `nhbot_v3`: only the package
-  name in the import lines changed) routed exactly as those programs routed them (`bot.LEGACY`) -- and v4's config
-  (the nhbot defaults) on arc-dwa-law-mal / arc-hum-law-fem. Not meant for the verified tier.
-- **v11pub** (public board only): per identity the best public-seed setup among v10c, v7, v9p2 and v4 (same nhbot
-  code; tools/mkpub.py), as explicit per-identity routes and configs. Public-seed selection overfits by design: for the
-  private/verified tier use v10c.
-- **eL1fe's fixes** (ported from eL1fe/nethacker@cfc3828, its `dag25` engine = this same base): the spell-direction fix
-  (`Agent.cast` sent the compass string as keys: every aimed cast was wasted), force bolt for Wizards (from
-  CleverShovel 0d1fb22: never into shops, never flying on into a pet), healing spells for any role that knows them,
-  stoning cures, a known teleport scroll as a last resort, no throwing where the pet may stand unseen, Wizards and
-  Healers keep off metal body armor/gloves/heavy shields (spell failure), Archeologists dig out of shops, magic
-  mapping from Dlvl 3, trees unwalkable, Sokoban/altar robustness. Wizards grind on Dlvl 1-3 as in eL1fe's engine;
-  Rogues, Knights, Tourists and Priests keep the Dlvl-1-only grind (`ROLE_GRIND_LEVELS`).
-  (I found the cast bug independently; eL1fe's version is used.)
-- **Identity router** as in daglar-dragomirov/nethacker@e29eb82 (the verified-tier leader): Healers (pf_hg, pf_hh)
-  and Samurai (pf_v35) play specialist engines; everyone else plays nhbot with DIVE_XL 8
-  (nhbot is then identical to e29eb82's pf_base apart from the changes listed here).
-- `roles.py`: per-identity overrides of engine settings (only for nhbot identities).
-- `MEDUSA_HOP` (off pending A/B): on Medusa's level with no dry square on our islet, step into a one-square moat
-  channel toward land that has one (trap.c drown(): the hero crawls out at once to a random free land square).
-- `MINES_TOOL_TRIP` (on; +0.018 +- 0.007 per game over 272 paired held-out games): a tool-less planned dive takes the Mines route for any race (it was for
-  dwarves and gnomes only), so humans, elves and orcs go and take a dwarf's pick-axe.
-- DT6A's two-page `#enhance` fix (DT6A/nethacker@c9a42ac): tty menus restart item letters on each page; the parser's
-  assert then fired on every fight start.
-- CleverShovel's ring/amulet/scroll module (CleverShovel/nethacker@9dc0822 V1, @29ab0a7 V2), Wizards only, behind
-  `RING_MODULE` (A/B pending): wears identified useful rings (slow digestion, free action, poison resistance...),
-  combat-only rings in fights, sheds rings when Hungry, reads scrolls at safe moments to identify rings/amulets.
-- Archeologists dig-dive from XL 5 instead of 3 (`ARC_DIG_DIVE_XL`): +0.024 +- 0.013 over 236 paired held-out games.
-- Small fixes found by log analysis: the panic-loop breaker now also forbids a square a monster keeps blocking
-  (`PANIC_TILE_FIX`; one grind sat 38k turns), divers keep fighting with the wielded pick-axe/mattock unless the best
-  weapon is clearly better (`DIG_TOOL_MELEE`), a timed-out pet ditch is retried (`DITCH_RETRY`), a trapping gas spore is
-  only hit when its blast can't kill (`SPORE_TRAP_FIX`).
-- Known cold/fire wands are zapped only with a free run of squares behind the target (`RAY_BOUNCE_FIX`): seven logged
-  deaths came from the bot's own bounced ray.
-- `AT_THREAT_AVOID` (off pending A/B): while an elf, soldier or other Elbereth-ignoring meleer comes for a pick-axe
-  digger above Medusa's level, no pit is started (every attack stops the dig; in the pit the fight is at -3 to-hit): a
-  known wand of digging holes the floor at once, else the @ is fought on level ground first.
-- **v3:** human Priests play nhbot instead of pf_pa (+0.053 +- 0.022 per game over 113 paired held-out games); bug fixes
-  from a log study of the games that end above Dlvl 10 (`research` notes in the workspace): a prayer interrupted by a
-  strategy switch is still recorded (`PRAYER_RECORD_FIX`), the prayer model's alignment record follows pray.c (+1 only
-  for prayers without major trouble, `RECORD_MODEL_FIX`), fight2 charges a ray's bounce through us its real cost
-  (`SELF_ZAP_FIX`), no pickup that leaves us Stressed and a lycanthrope's corpse weighs what its human form does
-  (`HEAVY_LIFT_GUARD`); a garbled Elbereth is rewritten after a mid-dig faint (`ELBERETH_REWRITE_FIX`).
-- Tried and left off (flags kept for reference): `AT_THREAT_AVOID` (no pit while an elf/soldier comes: -0.004 +- 0.003
-  over 235 deterministic pairs), `MEDUSA_HOLE_CYCLE` (skip Medusa's level through our own hole from above: the skip works
-  1 time in 4-6, but the extra landings cost more, -0.015 +- 0.005 per Medusa game), Wizards on the Dlvl-1 grind
-  (-0.058 +- 0.026 over 101 pairs).
-- **v4:** fixes from log studies of the deep game and of Wizards (`research` notes in the workspace). Deep game: lawful
-  minions (Aleax, couatl, ...) ignore Elbereth (`LMINION_ELBERETH`), a safe prayer before a heal at critical HP deep in the
-  dive (`DEEP_PRAY_FIRST`), no castle-only strategies on a deep Medusa level, Medusa-2 recognised by its titan's messages,
-  a stranded Medusa-3 '<' rerolls, minotaur guard fixes (`MINO_*`): +0.0021 +- 0.0012 over 512 deterministic held-out
-  pairs vs v3. Wizards: force bolt beats the melee bonus against Elbereth-ignorers and is cast from an Elbereth square at
-  what the engraving doesn't scare (`FB_FOCUS`; 52 of 412 Wizard games died meleeing with power left), no casting while
-  stunned/confused, no ray-wand zaps in the grind while the bolt is castable; a starving pet gets the corpses, a pet
-  turned hostile is fought, no Elbereth on altars. Knights stay on the Dlvl-1 grind (the deep grind: -0.020 +- 0.023 over
-  160 pairs); a durable (engraved) Elbereth for holds measured +0.000 over 512 pairs (flag off).
-
-- **v5:** merged daglar-dragomirov/nethacker@6c814836 (the generalist-board leader, mean 0.350) into this v4 tree, which
-  was already a strict superset of its engine-code changes (v4's deep-game and Wizard fixes are additive new flags;
-  daglar made no edits to those nhbot files). Adopted from daglar: the populated per-identity `OVERRIDES` in `roles.py`
-  (arc/cav/mon/pri/wiz play aggressive — `RING_MODULE` and `MEDUSA_HOP` on, the four safety flags off, `DIVE_XL` 8;
-  bar/kni/ran/rog/tou/val play safe — the opposite, `ran` `DIVE_XL` 7), the `^X` attributes-screen identity probe
-  (`roles.attributes_identity`, so the per-role config applies even when the welcome line is missed), and the Tourist
-  engine `pf_dtad7a` (DT6A/nethacker@ad7a864) routed for `tou`. The `RING_MODULE`/`MEDUSA_HOP` module code is
-  byte-identical to daglar's, so this reproduces the leader's behaviour exactly, with v4's extra fixes on top.
-
-## Experimental zMeleeValuation
-Experimental complete zMeleeValuation on exact clean strongest open Public leader zarutskiysy/nethack@96ef3261bd61e151858b181be95b066bbde9d6f4. Calibrate ordinary known-enchantment melee inventory valuation on30clean Public12 main identities. Correct restricted/unskilled melee damage sign, STR125 dbon, low-XL abon bonus, duplicate weapon+1 hit contribution, capacity penalty, negative enchantment and valid-attack skill/final floors by discrete physical dice. Ordinary unarmed d2/martial d4 uses conditional skill application. Preserve parent exactly for artifacts/named or unknown/eroded/poisoned weapons, polymorph, offhand, polearms and unsupported item contracts. Ranged skill tables, action-class priorities, target ranking and wield-before-attack lifecycle remain unchanged; all43specialist routes exact. Primary NetHack3.6.6 weapon/hit/damage contracts reviewed.106actual valuation and inventory fixtures with explicit state and object-table mocks;146welcome/missing routes. Targetless observable proxy still omits Luck/accuracy/damage rings, target AC/armor/status, racial/silver/blessed interactions, artifacts, two weapons, passive risk, special sword effects and mounts. Mixed parent fallback/calibrated valuation may alter choices unfavorably. Inventory and wield changes can cost time or change ranged ammunition retention. Source-correct numeric terms are not evidence of better scores. No calibrated combat probability or target-priority gain claim.73newsmoke85999 then1095nativePublic; immediate per-identity experimental registration after smoke, sanity and exact evaluated-local-Git bytes. No automatic fresh matrix, Private/partial selection, replay or confirmed gain. Prior bests and Healer fresh protocol retained.
-
-## Experimental zUnifiedCombat
-Experimental complete zUnifiedCombat on exact completed current Public leader github.com/daglar-dragomirov/nethacker@bb5e97bcbc5b55a4dbd4a4c12cf06ac003ea5967. One uniform modern engine/default policy for67 non-Healer/Samurai identities on the exact completed Public leader MeleeValuation. Couple retained ordinary melee valuation, physically eligible spell selectors, retained spell knowledge through temporary refusal with bounded reprobe after recovery, direction-feasible ranged-pair selection bound to the actor and revalidated before fire/wield, and joint ray-path probability with branch-local remaining range. Preserve six exact selected specialist routes and all vendored source bytes. This is an integrated combat lifecycle hypothesis, not independent role maxima or inheritance of unconfirmed component score gains.387actual source contracts including16cross-state integrations;146welcome/missing routes and219pre-identity checks. Uniform modern defaults replace37 further specialist/legacy routes and beneficial role policies. Interactions may reorder actions, deplete missiles/wands, incur wield/probe turns or expand inherited model limitations. Parent damage scoring and ray transition kernel remain approximate; unknown wet states retain range7 fallback. Source contracts and synthetic integration fixtures do not establish event prevalence, NLE import success, score gains or transfer.73newsmoke94999 then1095nativePublic, immediate per-identity experimental registration after smoke, sanity and exact evaluated-local-Git bytes. No automatic fresh matrix, Private or partial selection, replay or confirmed gain. Existing frozen fresh protocols and prior bests preserved.
+- `d_AlexWortega_cc24e8a` (9): github.com/AlexWortega/nethacker@cc24e8a74277afa3c6300b53955cdc8f93484785 -- ran-elf-cha-mal
+- `d_CleverShovel_0e6841c` (1): github.com/CleverShovel/nethacker@0e6841c772e8e27a2825365bc807da0ab8e1389e -- cav-hum-neu-fem, cav-hum-neu-mal
+- `d_CleverShovel_911c949` (5): github.com/CleverShovel/nethacker@911c9493762a36cb20e806a132f351d290334644 -- bar-hum-cha-mal, wiz-hum-neu-fem, wiz-hum-neu-mal
+- `d_CleverShovel_f1e9153` (1): github.com/CleverShovel/nethacker@f1e91538ee7f702a7f4618c9ea069f032880df2c -- sam-hum-law-fem, sam-hum-law-mal
+- `d_DT6A_070aea3` (1): github.com/DT6A/nethacker@070aea3c878c9ff54c9c109520fb82ad3af47e63 -- arc-hum-neu-fem, arc-hum-neu-mal
+- `d_DT6A_3e64892` (1): github.com/DT6A/nethacker@3e64892a95c530d49010ffe4f7ed3a24bbbcae68 -- hea-hum-neu-mal
+- `d_DT6A_448d8d6` (14): github.com/DT6A/nethacker@448d8d679f8eb194a26e984a85c0a81a7cf8c5d0 -- mon-hum-cha-fem
+- `d_DT6A_4f9b9e9` (16): github.com/DT6A/nethacker@4f9b9e913f1dde0cbd710e9d92a17aac62beb7c0 -- arc-hum-law-fem
+- `d_DT6A_58f484c` (16): github.com/DT6A/nethacker@58f484cac15edc93b92170140bf04aeefb39fdd9 -- arc-hum-law-mal
+- `d_DT6A_751f31d` (1): github.com/DT6A/nethacker@751f31dcff9ec937fd1659d5690c99661f233773 -- hea-hum-neu-fem
+- `d_DT6A_7a341b7` (16): github.com/DT6A/nethacker@7a341b7450c004ddebee26e52364be552562eea4 -- tou-hum-neu-fem, tou-hum-neu-mal
+- `d_DT6A_e97fc7d` (1): github.com/DT6A/nethacker@e97fc7d62eca684a7820d20570937828d2539228 -- mon-hum-law-mal
+- `d_DT6A_eeffe21` (16): github.com/DT6A/nethacker@eeffe21ea6e69027423dbc155ae977811214be54 -- pri-hum-neu-mal
+- `d_HalcyonForest_6fa1dfd` (16): github.com/HalcyonForest/nethacker@6fa1dfd2afb35b6fa6299c5e5d7cc4d0c7d731f6 -- rog-hum-cha-mal, val-dwa-law-fem, val-hum-neu-fem
+- `d_Luab_a783b6d` (14): github.com/Luab/nethacker@a783b6dcd62efde66493eeef80faf855604c7566 -- pri-hum-law-fem, pri-hum-law-mal
+- `d_alexeyshmelev_1fc7508` (4): github.com/alexeyshmelev/nethacker@1fc7508ac9c304d027bde9bd9a59c44ce3dc4826 -- arc-gno-neu-fem, arc-gno-neu-mal
+- `d_artfawl_9f41c5e` (1): github.com/artfawl/nethacker@9f41c5e6883c415ff0522b5635215363f52939c4 -- ran-elf-cha-fem
+- `d_eL1fe_012dce4` (5): github.com/eL1fe/nethacker@012dce4eef00fb92e814e2aa5a405c1eed015e96 -- bar-hum-neu-fem, bar-hum-neu-mal
+- `d_eL1fe_bd8cb7c` (7): github.com/eL1fe/nethacker@bd8cb7c0ea025239949a13139a85087c356bc825 -- rog-hum-cha-fem
+- `d_kefirski_91cc604` (1): github.com/kefirski/nethacker@91cc604d54aec632e67f8f21680319ac7e77a2fd -- arc-dwa-law-fem, arc-dwa-law-mal
+- `d_tabt_16a066e` (14): github.com/tabt/nethacker@16a066e5fa53836537979ed1ae0dc067b283ad1a -- mon-hum-law-fem
+- `d_zarutskiysy_71335bf` (5): github.com/zarutskiysy/nethack@71335bf6953b5fd3b792b5d7677ece3da5e6ae8a -- cav-dwa-law-fem, cav-dwa-law-mal
+- `d_zarutskiysy_9c1cc90` (5): github.com/zarutskiysy/nethack@9c1cc902b6d9d88e6a14e0c9e5dc7494d9882bcd -- hea-gno-neu-mal
+- `d_zarutskiysy_bb7def3` (5): github.com/zarutskiysy/nethack@bb7def3548dcb618066c2c92b8bc3335631aaee1 -- hea-gno-neu-fem

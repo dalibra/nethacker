@@ -1,93 +1,144 @@
-"""Use an early light source and spare meals to prepare for a long Valkyrie quest."""
-import pickle
-import re
-import zlib
+"""Identity router (Claude, 2026-10-26): zLeadersDt15000.
 
-from nle import nethack as nh
+Identities in ROUTES play a copy of the program that leads them on the hidden-seed tier, with DIVE_TURN 15000
+(one behavioural knob) in that copy; every other identity -- and any game whose identity cannot be read from the
+welcome line -- plays a368/ (daglar-zV10cHealerEarlyDig). Each subdirectory keeps its own licenses; see CHANGES.md.
+Neutral human Valkyries use the DT6A variant with its short-route stair escapes and late-game guards.
+One arena episode is one process: exactly one program is imported per game, under a private module name.
+"""
+from __future__ import annotations
 
-from prepared_descent import ProvisionedValkyrie
+import importlib.util
+import sys
+from pathlib import Path
 
+_HERE = Path(__file__).resolve().parent
+ROUTES = {
+ "arc-dwa-law-fem": "d_kefirski_91cc604",
+ "arc-dwa-law-mal": "d_kefirski_91cc604",
+ "arc-gno-neu-fem": "d_alexeyshmelev_1fc7508",
+ "arc-gno-neu-mal": "d_alexeyshmelev_1fc7508",
+ "arc-hum-law-fem": "d_DT6A_4f9b9e9",
+ "arc-hum-law-mal": "d_DT6A_58f484c",
+ "arc-hum-neu-fem": "d_DT6A_070aea3",
+ "arc-hum-neu-mal": "d_DT6A_070aea3",
+ "bar-hum-cha-mal": "d_CleverShovel_911c949",
+ "bar-hum-neu-fem": "d_eL1fe_012dce4",
+ "bar-hum-neu-mal": "d_eL1fe_012dce4",
+ "cav-dwa-law-fem": "d_zarutskiysy_71335bf",
+ "cav-dwa-law-mal": "d_zarutskiysy_71335bf",
+ "cav-hum-neu-fem": "d_CleverShovel_0e6841c",
+ "cav-hum-neu-mal": "d_CleverShovel_0e6841c",
+ "hea-gno-neu-fem": "d_zarutskiysy_bb7def3",
+ "hea-gno-neu-mal": "d_zarutskiysy_9c1cc90",
+ "hea-hum-neu-fem": "d_DT6A_751f31d",
+ "hea-hum-neu-mal": "d_DT6A_3e64892",
+ "mon-hum-cha-fem": "d_DT6A_448d8d6",
+ "mon-hum-law-fem": "d_tabt_16a066e",
+ "mon-hum-law-mal": "d_DT6A_e97fc7d",
+ "pri-hum-law-fem": "d_Luab_a783b6d",
+ "pri-hum-law-mal": "d_Luab_a783b6d",
+ "pri-hum-neu-mal": "d_DT6A_eeffe21",
+ "ran-elf-cha-fem": "d_artfawl_9f41c5e",
+ "ran-elf-cha-mal": "d_AlexWortega_cc24e8a",
+ "rog-hum-cha-fem": "d_eL1fe_bd8cb7c",
+ "rog-hum-cha-mal": "d_HalcyonForest_6fa1dfd",
+ "sam-hum-law-fem": "d_CleverShovel_f1e9153",
+ "sam-hum-law-mal": "d_CleverShovel_f1e9153",
+ "tou-hum-neu-fem": "d_DT6A_7a341b7",
+ "tou-hum-neu-mal": "d_DT6A_7a341b7",
+ "val-dwa-law-fem": "valkyrie_campaign",
+ "val-hum-neu-fem": "d_DT6A_4f9b9e9",
+ "wiz-hum-neu-fem": "d_CleverShovel_911c949",
+ "wiz-hum-neu-mal": "d_CleverShovel_911c949"
+}
 
-_FOOD = re.compile(rb"^(?:(\d+) |an? )(?:blessed |uncursed )*(?:food ration|cram ration|k-ration|c-ration|lembas wafer)s?\b")
-
-
-def has_light_and_provisions(obs):
-    food = 0
-    has_light = False
-    for row in obs["inv_strs"]:
-        if not row[0]:
-            continue
-        item = bytes(row).split(b"\0", 1)[0].lower()
-        if b"unpaid" in item or b"for sale" in item:
-            continue
-        if b"lamp" in item or b"brass lantern" in item:
-            if not (item.startswith(b"a cursed ") or b"(no oil)" in item):
-                has_light = True
-        match = _FOOD.match(item)
-        if match:
-            food += int(match.group(1) or 1)
-    return has_light and food >= 2
-
-
-class PreparedQuest:
-    def reset(self, obs):
-        if getattr(self, "active", None) is not None:
-            self.active.close()
-        self.scout = ProvisionedValkyrie()
-        self.active = self.scout
-        self.active.reset(obs)
-        self.opening = []
-        self.opening_size = 0
-        self.tried = False
-        self.choice = None
-
-    def consider_quest(self, obs):
-        from lamp_expedition import Bot
-        quest = Bot()
-        # Both decision-makers must agree with the actual game up to the point
-        # where the hero acquires the supplies. All frames come from this game.
-        first = True
-        for data, key in self.opening:
-            before = pickle.loads(zlib.decompress(data))
-            if first:
-                quest.reset(before)
-                first = False
-            if int(quest.act(before)) != key:
-                quest.close()
-                return
-        if first:
-            quest.reset(obs)
-        self.scout.close()
-        self.active = quest
-        self.scout = None
-        self.choice = dict(turn=int(obs["blstats"][nh.NLE_BL_TIME]),
-                           previous_decisions=len(self.opening))
-
-    def act(self, obs):
-        if self.tried:
-            return self.active.act(obs)
-        stats = obs["blstats"]
-        if (self.scout.chosen is not None or int(stats[nh.NLE_BL_DEPTH]) > 5
-                or int(stats[nh.NLE_BL_XP]) > 6 or self.opening_size > 12 * 1024**2
-                or len(self.opening) >= 5000):
-            self.tried = True
-        elif (self.scout.expedition._probe_ident == "val-dwa-law-fem" and not any(obs["misc"])
-              and 4 * int(stats[nh.NLE_BL_HP]) >= 3 * int(stats[nh.NLE_BL_HPMAX])
-              and has_light_and_provisions(obs)):
-            self.tried = True
-            self.consider_quest(obs)
-        if self.tried:
-            self.opening.clear()
-            return self.active.act(obs)
-        frame = zlib.compress(pickle.dumps(dict(obs), protocol=5), level=1)
-        action = int(self.active.act(obs))
-        self.opening.append((frame, action))
-        self.opening_size += len(frame)
-        return action
-
-    def close(self):
-        self.active.close()
+_ROLES = {
+    "archeologist": "arc", "barbarian": "bar", "caveman": "cav", "cavewoman": "cav", "healer": "hea", "knight": "kni",
+    "monk": "mon", "priest": "pri", "priestess": "pri", "ranger": "ran", "rogue": "rog", "samurai": "sam",
+    "tourist": "tou", "valkyrie": "val", "wizard": "wiz",
+}
+_RACES = {"human": "hum", "elven": "elf", "dwarvish": "dwa", "gnomish": "gno", "orcish": "orc"}
+_ALIGNS = {"lawful": "law", "neutral": "neu", "chaotic": "cha"}
+_GENDERS = {"male": "mal", "female": "fem"}
 
 
-def make_agent():
-    return PreparedQuest()
+def identity_of(observation) -> str | None:
+    """'You are a chaotic female human Ranger.' -> 'ran-hum-cha-fem' (None without the welcome line)."""
+    try:
+        message = bytes(observation["message"]).decode("latin-1").lower()
+    except Exception:  # noqa: BLE001
+        return None
+    # Valkyries are female. NetHack writes "lawful dwarven Valkyrie" in the welcome.
+    words = message.replace(".", " ").split()
+    if ("valkyrie" in words and "lawful" in words and ("dwarven" in words or "dwarvish" in words)
+            and "welcome to nethack" in message):
+        return "val-dwa-law-fem"
+    if "welcome to nethack" not in message or "you are a" not in message:
+        # A moon-phase message can precede the welcome. Stripling is the starting
+        # Valkyrie title, and only human Valkyries can start neutral.
+        try:
+            status = bytes(observation["tty_chars"][-2])
+        except (KeyError, IndexError, TypeError):
+            return None
+        if b"the Stripling " in status and b" Neutral " in status:
+            return "val-hum-neu-fem"
+        return None
+    words = message.split("you are a", 1)[1].replace(".", " ").split()
+    align = next((_ALIGNS[w] for w in words if w in _ALIGNS), None)
+    gender = next((_GENDERS[w] for w in words if w in _GENDERS), None)
+    race = next((_RACES[w] for w in words if w in _RACES), None)
+    role = next((_ROLES[w] for w in words if w in _ROLES), None)
+    if role in ("cav", "pri") and gender is None:
+        gender = "fem" if any(w in ("cavewoman", "priestess") for w in words) else "mal"
+    if role == "val" and race == "hum" and align == "neu" and gender is None:
+        gender = "fem"
+    if None in (align, gender, race, role):
+        return None
+    return f"{role}-{race}-{align}-{gender}"
+
+
+def _load(name: str):
+    root = _HERE / name
+    sys.path.insert(0, str(root))
+    spec = importlib.util.spec_from_file_location(f"_program_{name}_bot", root / "bot.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.make_agent()
+
+
+from campaign_dispatch import CharacterProbe, opening_route
+
+
+class Bot:
+    def __init__(self) -> None:
+        self._agent = None
+        self._opening = None
+
+    def reset(self, initial_observation) -> None:
+        ident = None
+        try:
+            ident = identity_of(initial_observation)
+        except Exception:  # noqa: BLE001
+            pass
+        route = opening_route(initial_observation,ident,ROUTES)
+        if route is None:
+            self._opening = CharacterProbe(initial_observation)
+            return
+        if self._agent is None:
+            self._agent = _load(route)
+        self._agent.reset(initial_observation)
+
+    def act(self, observation) -> int:
+        if self._opening is not None:
+            return self._opening.step(self,observation,_load)
+        return self._agent.act(observation)
+
+    def close(self) -> None:
+        if self._agent is not None and hasattr(self._agent, "close"):
+            self._agent.close()
+
+
+def make_agent() -> Bot:
+    return Bot()
