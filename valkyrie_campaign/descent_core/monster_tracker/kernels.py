@@ -1,1 +1,0 @@
-from nhbot.monster_tracker.kernels import disappearance_mask, figure_out_monster_movement
