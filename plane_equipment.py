@@ -18,7 +18,29 @@ class PlaneDefense:
         self.attack = None
         self.failed = {}
         self.earth = None
-        if style in ('tunnel','bore','passage','quarry'):
+        self.air = None
+        self.flight = None
+        self.fire = None
+        self.water = None
+        self.temple = None
+        if style in ('chancel','trumpet','nave','chapel','stride','shield','hymn','sprint','vestry','watch'):
+            from temple_path import TemplePath
+            self.temple=TemplePath(style)
+        if style in ('bubble','current','fish','tide','shell','foam','ripple','reef','pilgrim','quiet','guide','shore','escort','vigil','solace','chant','shrine','relief','keeper','hallow'):
+            from water_bubbles import WaterBubbles
+            self.water=WaterBubbles(style)
+        if style in ('ridge','cinder','coast','valley','scout','sweep','ember','vent'):
+            from fire_trail import FireTrail
+            self.fire = FireTrail(style)
+        if style in ('clear','brisk','lee','ward','steady','bearing'):
+            from air_navigation import AirNavigation
+            from earth_tunnels import EarthTunnels
+            self.flight = AirNavigation(style)
+            self.earth = EarthTunnels('rested')
+        if style in ('drift','wind','sail','glide','rested','fresh'):
+            from air_crossing import AirCrossing
+            self.air=AirCrossing(style)
+        if style in ('tunnel','bore','passage','quarry','rested','shelter','fresh'):
             from earth_tunnels import EarthTunnels
             self.earth=EarthTunnels(style)
 
@@ -32,11 +54,25 @@ class PlaneDefense:
         if not -5 <= depth <= -1:
             return None
         msg = bytes(obs['message']).split(b'\0',1)[0].lower()
+        if self.temple is not None and depth==-5:
+            chosen=self.temple.prepare(obs,msg)
+            if chosen is not None:
+                return chosen
         if self.earth is not None and depth==-1:
             self.earth.observe(obs,msg)
+        if self.flight is not None and depth==-2:
+            self.flight.observe(obs,msg)
+        if self.fire is not None and depth==-3:
+            self.fire.observe(obs,msg)
+            if b'really attack' in msg:
+                return ord('n')
+        if self.water is not None and depth==-4:
+            self.water.observe(obs,msg)
         if self.attack is not None and b'really attack' in msg:
             self.ignore[self.attack] = now+30
             self.attack = None
+            return ord('n')
+        if self.earth is not None and b'really attack' in msg:
             return ord('n')
         if self.pending:
             if obs['misc'][2]:
@@ -50,6 +86,26 @@ class PlaneDefense:
         gear = [(int(letter),bytes(raw).split(b'\0',1)[0].lower()) for letter,raw in zip(obs['inv_letters'],obs['inv_strs']) if letter]
         if not any(b'amulet of yendor' in s for _,s in gear):
             return None
+        if self.flight is not None and depth==-2:
+            key=self.flight.key(obs,gear,self.command,self.ignore)
+            if key is not None:
+                return key
+        if self.fire is not None and depth==-3:
+            key=self.fire.key(obs,gear,self.command)
+            if key is not None:
+                return key
+        if self.water is not None and depth==-4:
+            key=self.water.key(obs,gear,self.command)
+            if key is not None:
+                return key
+        if self.temple is not None and depth==-5:
+            key=self.temple.key(obs,gear,self.command)
+            if key is not None:
+                return key
+        if self.air is not None and depth==-2:
+            key=self.air.key(obs,gear,self.command)
+            if key is not None:
+                return key
         busy = int(b[25])
         hp, maximum = int(b[10]), int(b[11])
         if hp * 4 <= maximum and now - self.last_prayer >= 900:
@@ -82,7 +138,8 @@ class PlaneDefense:
                 return self.command(nh.Command.WIELD,((b'what do you want',),birds[0]))
             _,direction,_,self.attack=min(candidates)
             return ord(direction)
-        if self.style in ('signal','frequent','stand','tunnel','bore','quarry') and now-self.last_music >= (3 if self.style=='frequent' else 7):
+        if (self.style in ('signal','frequent','stand','tunnel','bore','quarry','rested','shelter','fresh') or
+            self.flight is not None and depth==-1) and now-self.last_music >= (3 if self.style=='frequent' else 7):
             horn=item(b'bugle') or item(b'tooled horn')
             if horn and observed:
                 self.last_music=now

@@ -3,8 +3,18 @@ from nle import nethack as nh
 from plane_equipment import PlaneDefense
 
 
+EARTH_STYLE = 'rested'
+AIR_STYLE = 'lee'
+FIRE_STYLE = 'ember'
+WATER_STYLE = 'bubble'
+ASTRAL_STYLE = 'chapel'
+
+
 def choose_on_planes(bot,obs):
-    if bot._plane_defense is None:
+    depth = int(obs['blstats'][12])
+    style = {-2:AIR_STYLE, -3:FIRE_STYLE, -4:WATER_STYLE, -5:ASTRAL_STYLE}.get(depth)
+    entering = style and getattr(bot, '_plane_depth', None) != depth
+    if bot._plane_defense is None or entering:
         if any(obs['misc']):
             return None
         from nhbot.return_rooms.postquest_home_trail import HomeTrail
@@ -27,6 +37,7 @@ def choose_on_planes(bot,obs):
         bot._ritual_lift=None
         bot._field=prepare_ritual(driver,None,obs)
         bot._field.home_departed=True
-        bot._plane_defense=PlaneDefense('tunnel')
+        bot._plane_defense=PlaneDefense(style if entering else EARTH_STYLE)
+        bot._plane_depth=depth
     key=bot._plane_defense.key(obs)
     return nh.ACTIONS.index(key) if key is not None else None

@@ -1,6 +1,20 @@
-# Valkyrie quest route
+# Lawful Valkyrie ascension
 
-A NetHack bot for the NetHackers arena. In an ordinary development game, saving gain-level potions until they covered the remaining levels let the lawful dwarf Valkyrie reach level 14, obtain the Norn's permission and enter the third floor of her Quest. The bot also uses the Castle drawbridge's musical feedback and changes armor before digging. In prepared games it retrieved the Bell of Opening and the Orb of Fate, collected the Book of the Dead from the Wizard, and escaped the Sanctum carrying the genuine Amulet. Its first full ascension from an ordinary start remains an open objective.
+This symbolic agent won an ordinary game of NetHack 3.6.6 as a lawful dwarven Valkyrie. The same program made all 94,308 decisions from dungeon level one. On turn 43,324 it offered the genuine Amulet of Yendor on the lawful high altar to Tyr. NLE returned `ASCENDED` and the NetHackers arena reported progression 1.0.
+
+The development dungeon uses trajectory 723, evaluation ID `castle-confirmation-v1` and the reproducible seed namespace `dev`. The standard leaderboard scores separate sets of 15 dungeons. The recorded plane entries, turn counts and native terminal result are in [the run record](ascension.json).
+
+From the root of this checkout, run the official arena with Docker to reproduce the development game.
+
+```sh
+image=ghcr.io/dunnolab/nethackers-arena@sha256:202125426ccd8984bb4b640240ce72d3d8154fb6652eadb44719bfe3d584274a
+docker run --rm --platform linux/amd64 --network none -v "$PWD:/sol:ro" \
+  --entrypoint sh "$image" -c 'python -m nethackers.arena.run --solution /sol \
+  --batch "[[723,\"val-dwa-law-fem\"]]" --secret dev --evaluation-id castle-confirmation-v1 \
+  --max-parallel-evals 1 --out /tmp/episode.json && cat /tmp/episode.json'
+```
+
+The agent remembers the dungeon on the descent, retrieves the invocation items, and navigates back from the Sanctum using the observed stairs. On Earth it digs toward the Amulet's temperature readings. On Air it quivers coins and uses the recoil to move. On Fire it seeks dry ground and avoids recent gas clouds. On Water it rides moving bubbles, tracks the moving portal and manages hunger. On the Astral Plane it checks the alignment of the altar before offering the Amulet.
 
 This version builds on dalibra's companion-feeding update and tabt's release. [Previous release](https://github.com/dalibra/nethacker/commit/c1834d2ab90fb52b89f43c9e49412394c850ef45) · [Upstream source](https://github.com/tabt/nethacker/tree/72dd9b522e45d91c4cfe28a534079ed9b90e2ea4)
 

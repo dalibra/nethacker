@@ -11,7 +11,7 @@ ORCUS = next(i for i in range(nh.NUMMONS) if nh.permonst(i).mname == "Orcus")
 
 
 class HomewardPhases:
-    gather_on_ascent = False
+    gather_on_ascent = True
     # The moat occupies the first return floor. Further up, open mazes and
     # a potentially long stretch without provisions need different tactics.
     phases = ((1, 'return_moat'), (3, 'return_maze'), (9, 'return_food'), (11, 'return_fortress'))
@@ -19,7 +19,7 @@ class HomewardPhases:
     # priorities after each ascent while preserving the map of the descent.
     upper_phases = ((1, 'return_halls'), (3, 'return_corridors'), (5, 'return_halls'),
                     (6, 'return_halls'), (7, 'return_upper_rooms'), (8, 'return_corridors'),
-                    (15, 'return_rooms'))
+                    (15, 'return_medusa'))
 
     def __init__(self):
         self.history = HomeTrail(True)

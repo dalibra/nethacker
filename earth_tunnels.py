@@ -26,6 +26,7 @@ class EarthTunnels:
         self.hard=set()
         self.digging=None
         self.minotaur_dead=False
+        self.stalled=0
 
     def observe(self, obs, msg):
         b=obs['blstats']; x,y=map(int,b[:2]); pos=(y,x); now=int(b[20])
@@ -61,7 +62,7 @@ class EarthTunnels:
             if old==pos and b'solid stone' in msg:
                 self.rock.add(q)
                 self.floor.discard(q)
-            if old==pos and any(w in msg for w in (b'too much to get through',b'cannot squeeze',b"won't fit",b"won't roll")):
+            if old==pos and any(w in msg for w in (b'too much to get through',b'cannot squeeze',b"won't fit",b"won't roll",b'behind the boulder',b'really attack')):
                 self.blocked.add((old,q))
             if old!=pos or now>when+2:
                 self.last_move=None
@@ -117,12 +118,27 @@ class EarthTunnels:
         worn=any(b'amulet of yendor' in s and b'being worn' in s for _,s in gear)
         if not worn and not self.known_portal:
             return None
+        if self.style in ('rested','shelter','fresh'):
+            hp,cap=int(b[10]),int(b[11])
+            close=any(band[1]<=64 for band in self.samples.values())
+            g=obs['glyphs'];y,x=int(b[1]),int(b[0])
+            adj=g[max(0,y-1):y+2,max(0,x-1):x+2].copy()
+            adj[min(1,y),min(1,x)]=O
+            threats=((adj>=0)&(adj<nh.NUMMONS)) | (adj==nh.GLYPH_INVISIBLE)
+            if close and hp*5<cap*(4 if self.style=='fresh' else 3) and not threats.any() and int(b[21])<3:
+                return ord('.')
         next_step=self.next_square(obs)
         if next_step is None:
             return None
         dest,direction=next_step
         if dest in self.floor and dest not in self.rock:
-            self.last_move=(int(b[1]),int(b[0])),dest,now
+            attempt=(int(b[1]),int(b[0])),dest,now
+            self.stalled=self.stalled+1 if self.last_move==attempt else 0
+            if self.stalled>=2:
+                self.blocked.add((attempt[0],dest))
+                self.stalled=0
+                return ord('s')
+            self.last_move=attempt
             return direction
         wand=next((l for l,s in gear if b'wand of digging' in s and l not in self.empty and b':0)' not in s),None)
         pick=next((l for l,s in gear if b'pick-axe' in s or b'mattock' in s),None)

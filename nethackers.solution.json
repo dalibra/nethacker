@@ -1,8 +1,9 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-elemental-pass",
+  "name": "val-ascension",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@151f6e39e5f518846db254b6b323b2b568c331c8",
     "github.com/dalibra/nethacker@5fa4e4f1c2b37d743e9058ccfb792bb29291200c",
     "github.com/dalibra/nethacker@95451b756e220e1b4033d0f42fd9ea7f5413986e",
     "github.com/dalibra/nethacker@28b1a881943fe3703db49234a60ffee71bef0048",

@@ -23,49 +23,10 @@ class HomeRooms:
         self.previous=None;self.last=None;self.sealed=set();self.locked=set();self.open=set();self.door=None
         self.next_prayer=-1;self.music=-100;self.outfit=None;self.priest=False
         self.eat=None;self.tin=None;self.last_tin=-100
-        self.probed=defaultdict(int)
 
     def queue(self,key,*answers):
         self.pending=list(answers)
         return int(key)
-
-    def mapping_frontier(self,obs,field,level,pos,terrain,bag,walk,diag,dis):
-        route=field.return_trip
-        code=terrain-O
-        surface=(code>=12)&(code<=31)
-        unknown=(terrain==0)|(code==0)
-        rows,cols=unknown.shape
-        # An unmapped square past an open door or at the end of a corridor
-        # is often reachable without digging. Walk to the visible edge first.
-        unknown[:1]=False
-        unknown[-1:]=False
-        unknown[:,:2]=False
-        unknown[:,-1:]=False
-        candidates=[]
-        for (dy,dx),key in DIRECTIONS.items():
-            if dy and dx:continue
-            adjacent=np.roll(unknown,(-dy,-dx),axis=(0,1))
-            for y,x in np.argwhere((dis>=0)&surface&adjacent):
-                point=int(y),int(x)
-                outside=point[0]+dy,point[1]+dx
-                if not (1<=outside[0]<rows-1 and 1<outside[1]<cols-1):continue
-                if self.probed[level,point,outside]>=2:continue
-                passage=int(code[point]) in (12,13,14,19,21,22)
-                if self.style=='corridors' and not passage:continue
-                baseline=12 if passage else 0
-                if int(code[point]) in (12,13,14,19):baseline+=5
-                radius=4
-                crop=unknown[max(1,point[0]-radius):point[0]+radius+1,max(1,point[1]-radius):point[1]+radius+1]
-                unknown_area=float(crop.mean()) if crop.size else 0.0
-                value=baseline+unknown_area*8-int(dis[point])*.35-min(15,self.tally[level,point])*1.3
-                candidates.append((value,point,outside,key))
-        if not candidates:return None
-        _,point,outside,key=max(candidates)
-        if point!=pos:return route._step(obs,level,pos,terrain,bag,point,walk,diag,dis)
-        self.probed[level,point,outside]+=1
-        if self.style=='doors' and self.probed[level,point,outside]==1:
-            return int(nh.Command.SEARCH)
-        return ord(key)
 
     def modal(self,obs,field):
         level,pos=position(obs)
@@ -186,9 +147,6 @@ class HomeRooms:
             goals=sorted(upstairs,key=lambda q:int(dis[q]) if dis[q]>=0 else 100+distance(pos,q))
             target=goals[0]
         else:
-            if self.style in ('frontier','corridors','doors'):
-                action=self.mapping_frontier(obs,field,level,pos,terrain,bag,walk,diag,dis)
-                if action is not None:return action
             if self.style in ('trail','rapid') and now-first<35:return None
             target=self.choose.get(level)
             if target is None or distance(target,pos)<=2 or self.tally[level,pos]%12==0:

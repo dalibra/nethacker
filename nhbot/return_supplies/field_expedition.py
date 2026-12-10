@@ -22,7 +22,6 @@ from .postquest_home_stone import HomeStone
 from .postquest_home_relic import HomeRelic
 from .postquest_home_aid import HomeAid
 from .postquest_home_rooms import HomeRooms
-from .postquest_home_stores import HomeStores
 from .postquest_home_bird import HomeBird
 from .postquest_home_shelter import HomeShelter
 from .wizard_scry import WizardScry
@@ -53,9 +52,8 @@ class FieldExpedition:
         self.journey.tower = self.tower
         self.exit = SanctumExit(0)
         self.amulet_escape = AmuletReturn(5, 78, False, True, True, True)
-        self.home_shelter=HomeShelter('music')
+        self.home_shelter=HomeShelter('shelter')
         self.home_bird=HomeBird(3,'recover')
-        self.home_stores=HomeStores('flasks')
         self.home_rooms=HomeRooms('court')
         self.home_aid=HomeAid(None)
         self.home_relic=HomeRelic(6)
@@ -98,8 +96,6 @@ class FieldExpedition:
                 key=self.home_aid.key(obs,self)
             if key is None:
                 key=self.home_bird.key(obs,self)
-            if key is None:
-                key=self.home_stores.key(obs,self)
             if key is None:
                 key=self.home_shelter.key(obs,self)
             if key is None:
