@@ -3720,6 +3720,36 @@ class Agent:
             return
         yield False
 
+    @Strategy.wrap
+    def eat_before_faint(self):
+        bl = self.blstats
+        if (bl.hunger_state < Hunger.WEAK or bl.depth > 5 or
+                bl.time < 1800 or self.character.role != Character.VALKYRIE or
+                self.character.race != Character.DWARF or self.character.prop.polymorph):
+            yield False
+        if bl.hunger_state == Hunger.WEAK:
+            since = self._weak_since
+            if since is None or bl.time - since < 24:
+                yield False
+        if self._critically_low_hp() and self.is_safe_to_pray(900):
+            yield False
+        food = []
+        for item in self.edible_carried_food():
+            if item.shop_status != Item.NOT_SHOP or not item.is_unambiguous() or item.is_corpse():
+                continue
+            kind = item.object.name
+            if kind in ('tin','tripe ration','sprig of wolfsbane','eucalyptus leaf','egg'):
+                continue
+            speed = {'lembas wafer': 2, 'cram ration': 3, 'food ration': 5,
+                     'K-ration': 1, 'C-ration': 1}.get(kind, 1)
+            food.append((getattr(item.object, 'nutrition', 0) / speed, item))
+        if not food:
+            yield False
+        meal = max(food, key=lambda pair: pair[0])[1]
+        yield True
+        self.log(f'Eating a carried {meal.object.name} during prolonged weakness')
+        self.inventory.eat(meal)
+
     @utils.debug_log('eat_deep')
     @Strategy.wrap
     def eat_deep(self):

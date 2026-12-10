@@ -1243,6 +1243,7 @@ class GlobalLogic:
                 postquest_conversion.prepare(self.agent),
                 postquest_frost.coast(self.agent),
                 quest_castle_stock.repel_guards(self.agent),
+                self.agent.eat_before_faint(),
                 self.agent.emergency_strategy(),
             ])
             # dive-audit (KNOWN_ITEMS, known_items.py): in mortal danger while diving (critically low HP, or the last

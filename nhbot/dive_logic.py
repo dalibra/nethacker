@@ -1551,6 +1551,18 @@ class DiveLogic:
         # and flesh golems -- difficulty 10-11, impossible below XL ~8 there)
         planned = bool(EARLY_DIVE_XL) and gl.milestone == Milestone.BE_ON_FIRST_LEVEL and xl >= EARLY_DIVE_XL \
             and not agent.prayer_failed
+        turn = int(agent.blstats.time)
+        if xl != getattr(self, '_training_xl', None):
+            self._training_xl = xl
+            self._training_since = turn
+        if (turn >= 9000 and turn - self._training_since >= 3000 and 5 <= xl <= 7
+                and gl.milestone == Milestone.BE_ON_FIRST_LEVEL and not agent.prayer_failed
+                and agent.current_level().dungeon_number == Level.DUNGEONS_OF_DOOM
+                and agent.blstats.depth <= 5 and agent.blstats.armor_class <= 2
+                and agent.blstats.hitpoints * 5 >= agent.blstats.max_hitpoints * 4
+                and agent.blstats.hitpoints >= 60 and agent.carried_food_nutrition() >= 400
+                and self.digging_tool() is not None and agent.blstats.hunger_state <= Hunger.NOT_HUNGRY and not agent.character.prop.blind):
+            planned = True
         xl_trigger = xl >= DIVE_XL or self._sam_grind_over(xl) or \
             (xl >= self._dig_dive_xl() and self.digging_tool() is not None)
         if jf_config.SOKOBAN_TRIP and self._sokoban_trip(xl_trigger, rescue or late_rescue):

@@ -1,12 +1,11 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-ascension",
+  "name": "val-expedition-supplies",
   "root": ".",
   "parents": [
-    "github.com/dalibra/nethacker@151f6e39e5f518846db254b6b323b2b568c331c8",
-    "github.com/dalibra/nethacker@5fa4e4f1c2b37d743e9058ccfb792bb29291200c",
-    "github.com/dalibra/nethacker@95451b756e220e1b4033d0f42fd9ea7f5413986e",
-    "github.com/dalibra/nethacker@28b1a881943fe3703db49234a60ffee71bef0048",
+    "github.com/dalibra/nethacker@dc7b687f9e44dd0acb577ef8ed81b64f23bfb00a",
+    "github.com/IlyaBolkisev/nethacker@3ada15dc0f2716878de375b422424b320692f2fa",
+    "github.com/dalibra/nethacker@c9c35e3da1c0f4cdc13fb537f306dc74a898afe5",
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
     "github.com/tabt/nethacker@72dd9b522e45d91c4cfe28a534079ed9b90e2ea4",
     "github.com/zarutskiysy/nethack@9c1cc902b6d9d88e6a14e0c9e5dc7494d9882bcd",
@@ -27,7 +26,13 @@
     "github.com/daglar-dragomirov/nethacker@07dddd9ebbb7ff8b64c33afb830eb5fcc8394977",
     "github.com/daglar-dragomirov/nethacker@11376cd5708ee30655f24b580e401040a3247abe",
     "github.com/daglar-dragomirov/nethacker@cc23cb3c053e5424e674067b868f86b90ab8a2a8",
-    "github.com/daglar-dragomirov/nethacker@ea136d0d2bed824b4a22d024baefe463ec1ac666"
+    "github.com/daglar-dragomirov/nethacker@ea136d0d2bed824b4a22d024baefe463ec1ac666",
+    "github.com/IlyaBolkisev/nethacker@a63caca8e110df2e7767313f09218fe9781b0a53",
+    "github.com/IlyaBolkisev/nethacker@370850b369124f6a764e046b405b6fa25bedc562",
+    "github.com/IlyaBolkisev/nethacker@1d149f71e2f932c85984dd1686bc3a6132ed4601",
+    "github.com/IlyaBolkisev/nethacker@be9cdf41f992604c6d95702640e36f36b922714e",
+    "github.com/IlyaBolkisev/nethacker@baf1b1ca9ea4f5f0ef8187c19024d5d635c08738",
+    "github.com/IlyaBolkisev/nethacker@5794a6911f54b4ffa3bb146e6a919196667249f6"
   ],
   "influences": [
     "github.com/CleverShovel/nethacker@0d1fb22498024cdcac06be9d15d0f70e8cae803c",
