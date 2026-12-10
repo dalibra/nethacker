@@ -1,93 +1,93 @@
-"""Choose between a supply-conscious descent and a prepared Valkyrie expedition."""
+"""Use an early light source and spare meals to prepare for a long Valkyrie quest."""
+import pickle
 import re
+import zlib
 
 from nle import nethack as nh
 
-import roles
-from expedition import Bot as Expedition
+from prepared_descent import ProvisionedValkyrie
 
 
-_PET_HUNGER = re.compile(rb"(?:kitten|housecat|large cat|little dog|large dog|dog) is confused from hunger")
-_MEAL = re.compile(r"^(?:(\d+) |an? )(?:blessed |uncursed )*(?:food ration|cram ration|k-ration|c-ration|lembas wafer)s?\b")
+_FOOD = re.compile(rb"^(?:(\d+) |an? )(?:blessed |uncursed )*(?:food ration|cram ration|k-ration|c-ration|lembas wafer)s?\b")
 
 
-def has_expedition_equipment(inventory):
-    for item in inventory:
-        if "unpaid" in item or "for sale" in item:
+def has_light_and_provisions(obs):
+    food = 0
+    has_light = False
+    for row in obs["inv_strs"]:
+        if not row[0]:
             continue
-        if any(name in item for name in ("wand of wishing", "bell of opening", "orb of fate",
-                                           "book of the dead", "dragon scale mail")):
-            return True
-    return False
+        item = bytes(row).split(b"\0", 1)[0].lower()
+        if b"unpaid" in item or b"for sale" in item:
+            continue
+        if b"lamp" in item or b"brass lantern" in item:
+            if not (item.startswith(b"a cursed ") or b"(no oil)" in item):
+                has_light = True
+        match = _FOOD.match(item)
+        if match:
+            food += int(match.group(1) or 1)
+    return has_light and food >= 2
 
 
-def retire(strategy, driver):
-    import gc
-    thread = driver._thread
-    strategy.close()
-    if thread is not None:
-        thread.join(timeout=1)
-    gc.collect()
+class PreparedQuest:
+    def reset(self, obs):
+        if getattr(self, "active", None) is not None:
+            self.active.close()
+        self.scout = ProvisionedValkyrie()
+        self.active = self.scout
+        self.active.reset(obs)
+        self.opening = []
+        self.opening_size = 0
+        self.tried = False
+        self.choice = None
 
+    def consider_quest(self, obs):
+        from lamp_expedition import Bot
+        quest = Bot()
+        # Both decision-makers must agree with the actual game up to the point
+        # where the hero acquires the supplies. All frames come from this game.
+        first = True
+        for data, key in self.opening:
+            before = pickle.loads(zlib.decompress(data))
+            if first:
+                quest.reset(before)
+                first = False
+            if int(quest.act(before)) != key:
+                quest.close()
+                return
+        if first:
+            quest.reset(obs)
+        self.scout.close()
+        self.active = quest
+        self.scout = None
+        self.choice = dict(turn=int(obs["blstats"][nh.NLE_BL_TIME]),
+                           previous_decisions=len(self.opening))
 
-class ProvisionedValkyrie:
-    def reset(self, observation):
-        self.chosen = None
-        self.descent = None
-        self.expedition = Expedition()
-        self.expedition.reset(observation)
-        self.pet_warning = None
-        self.awaiting_identity = self.expedition._probe is not None
-        if not self.awaiting_identity:
-            self.start_descent(roles.identity(observation), observation)
-
-    def start_descent(self, identity, observation):
-        if identity != "val-dwa-law-fem":
-            self.chosen = self.expedition
-            return
-        from descent_adapter import AutoAscendDriver
-        self.descent = AutoAscendDriver()
-        self.descent.reset(observation)
-
-    def act(self, observation):
-        if self.chosen is not None:
-            return self.chosen.act(observation)
-        quest_action = self.expedition.act(observation)
-        if self.awaiting_identity:
-            if self.expedition._probe is not None:
-                return quest_action
-            self.awaiting_identity = False
-            self.start_descent(self.expedition._probe_ident, observation)
-            if self.chosen is not None:
-                return quest_action
-        turn = int(observation["blstats"][nh.NLE_BL_TIME])
-        if _PET_HUNGER.search(bytes(observation["message"]).lower()):
-            self.pet_warning = turn
-        travel_action = self.descent.act(observation)
-        if travel_action == quest_action:
-            return travel_action
-
-        inventory = [bytes(item).split(b"\0", 1)[0].decode("latin1").lower()
-                     for item in observation["inv_strs"] if item[0]]
-        ready = has_expedition_equipment(inventory)
-        if (not ready and self.pet_warning is not None and turn - self.pet_warning <= 20
-                and nh.ACTIONS[quest_action] == nh.Command.THROW):
-            meals = sum(int(match.group(1) or 1) for item in inventory
-                        if "unpaid" not in item and (match := _MEAL.match(item)))
-            ready = meals >= 2
-        if ready:
-            self.chosen = self.expedition
-            retire(self.descent, self.descent)
-            return quest_action
-        self.chosen = self.descent
-        retire(self.expedition, self.expedition._driver)
-        return travel_action
+    def act(self, obs):
+        if self.tried:
+            return self.active.act(obs)
+        stats = obs["blstats"]
+        if (self.scout.chosen is not None or int(stats[nh.NLE_BL_DEPTH]) > 5
+                or int(stats[nh.NLE_BL_XP]) > 6 or self.opening_size > 12 * 1024**2
+                or len(self.opening) >= 5000):
+            self.tried = True
+        elif (self.scout.expedition._probe_ident == "val-dwa-law-fem" and not any(obs["misc"])
+              and 4 * int(stats[nh.NLE_BL_HP]) >= 3 * int(stats[nh.NLE_BL_HPMAX])
+              and has_light_and_provisions(obs)):
+            self.tried = True
+            self.consider_quest(obs)
+        if self.tried:
+            self.opening.clear()
+            return self.active.act(obs)
+        frame = zlib.compress(pickle.dumps(dict(obs), protocol=5), level=1)
+        action = int(self.active.act(obs))
+        self.opening.append((frame, action))
+        self.opening_size += len(frame)
+        return action
 
     def close(self):
-        if self.descent is not None:
-            self.descent.close()
-        self.expedition.close()
+        self.active.close()
 
 
 def make_agent():
-    return ProvisionedValkyrie()
+    return PreparedQuest()

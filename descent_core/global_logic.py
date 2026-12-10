@@ -754,6 +754,33 @@ class GlobalLogic:
             return False
         return True
 
+    def _fresh_food_floor(self):
+        agent = self.agent
+        state = agent.blstats
+        now = int(state.time)
+        if getattr(self, '_resupply_floor', None) is not None:
+            if now - self._resupply_started < 450 and agent.carried_food_nutrition() < 350:
+                return self._resupply_floor
+            self._resupply_floor = None
+        if (hasattr(self, '_resupply_started') or agent.character.role != Character.VALKYRIE
+                or agent.character.race != Character.DWARF or self.dive.diving
+                or state.dungeon_number != Level.DUNGEONS_OF_DOOM or state.depth > 4
+                or state.experience_level < 4 or state.hunger_state not in (Hunger.HUNGRY, Hunger.WEAK)
+                or state.hitpoints * 4 < state.max_hitpoints * 3 or agent.prayer_failed
+                or agent.character.prop.blind or agent.character.prop.polymorph):
+            return None
+        prayer = agent.prayer_model
+        if prayer is None or prayer.prayers - prayer.failures < 2 or agent.edible_carried_food():
+            return None
+        for depth in (int(state.depth) + 1, int(state.depth) + 2):
+            known = agent.levels.get((Level.DUNGEONS_OF_DOOM, depth))
+            if known is None or int(known.was_on.sum()) < 12:
+                self._resupply_started = now
+                self._resupply_floor = depth
+                agent.log(f'Training detour for food on fresh floor {depth} after {prayer.prayers} prayers')
+                return depth
+        return None
+
     def _grind_level(self):
         """jf_config.GRIND_LEVELS {min XL: Dlvl}: the grind's main-dungeon level at this XL (None: the flag is off).
 
@@ -764,6 +791,9 @@ class GlobalLogic:
         turns and prayers, while killer bees, soldier ants and Uruk-hai (difficulty 5-6) stay out: the old
         Dlvl-3 grind at XL 7 (cap 5) lost 4.9-7.8% of games per 1000 turns. Dwarves (difficulty 4) spawn from
         XL 5 there, and the pet kills them for their pick-axes as it does on Dlvl 1 from XL 7."""
+        food_floor = self._fresh_food_floor()
+        if food_floor is not None:
+            return food_floor
         table = jf_config.GRIND_LEVELS
         # eL1fe: with force bolt (our spell fix) the Dlvl-3 grind pays for Wizards (Dlvl 1 only: -12.6 on 48 paired
         # games); Priests -1.9/-2.7 and Knights +2.8/-1.4 showed no gain; Rogues gained (+3.3, +4.1); Tourists

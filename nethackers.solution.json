@@ -1,8 +1,10 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-expedition-supplies",
+  "name": "val-provisioned-tower",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@3bde6fc64d01d1ec693ccf6fb53634fc43f2dfa4",
+    "github.com/dalibra/nethacker@e7e61912e7170ed6508fe1ab5558cecb873cbfa1",
     "github.com/dalibra/nethacker@dc7b687f9e44dd0acb577ef8ed81b64f23bfb00a",
     "github.com/IlyaBolkisev/nethacker@3ada15dc0f2716878de375b422424b320692f2fa",
     "github.com/dalibra/nethacker@c9c35e3da1c0f4cdc13fb537f306dc74a898afe5",

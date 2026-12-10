@@ -1,12 +1,12 @@
-# Lawful Valkyrie descent and ascension
+# Returning through the Wizard’s Tower with the Amulet of Yendor
 
-On an ordinary NetHack 3.6.6 dungeon, this program played a lawful dwarven Valkyrie from character creation to the lawful high altar. It offered the genuine Amulet of Yendor to Tyr on turn 43,324. The game returned `ASCENDED` after 94,308 agent decisions. This development dungeon uses trajectory 723 and evaluation ID `castle-confirmation-v1`. The NetHackers public and verified competitions draw separate sets of 15 dungeons. [Recorded milestones and final result](ascension.json)
+On NetHackers public dungeon 14, this policy took the genuine Amulet from the Sanctum and carried it back to the top of the Wizard’s Tower. It reached Gehennom level 12 with 125 of 125 HP on turn 44,645. The agent chose all 130,817 inputs from character creation. This milestone records the return journey. [Public dungeon evidence](tower-return.json)
 
-Two strategies follow the same observations until they propose different actions. When the Valkyrie has expedition equipment such as dragon scale mail or a wishing wand, she continues with the quest strategy. She also continues with that strategy when she can spare a meal for a companion showing signs of starvation. Otherwise she uses a descent strategy that eats carried food during prolonged weakness and leaves training once she has enough supplies, a digging tool and sufficient health.
+The same policy completed an ordinary development dungeon as a lawful dwarven Valkyrie. It crossed all four elemental planes and offered the genuine Amulet to Tyr on turn 43,324. The game returned `ASCENDED` after 94,308 agent decisions. [Development ascension evidence](ascension.json)
 
-The ascent strategy collects the invocation artifacts, carries the Amulet back through the dungeon, crosses the elemental planes and checks the alignment of the high altar. Its return route uses observed stairs and terrain. [Parent ascension strategy](https://github.com/dalibra/nethacker/tree/dc7b687f9e44dd0acb577ef8ed81b64f23bfb00a)
+When the Valkyrie finds a lamp early and has two spare meals, she can pursue an extended quest. The policy reconstructs this opening exclusively from observations and actions of its current game. During the return through the middle tower, she uses a carried wand to become invisible, estimates danger from monsters she can see, and chooses a route to the ladder. A hungry, healthy Valkyrie who has exhausted her carried food and already prayed twice can also interrupt shallow training to search another floor for food.
 
-The descent engine includes IlyaBolkisev's handling of floor food and monster encounters, and our earlier changes to pet feeding and the conditions for leaving training. The manifest includes both lineages. [IlyaBolkisev's program](https://github.com/IlyaBolkisev/nethacker/tree/3ada15dc0f2716878de375b422424b320692f2fa) · [Earlier descent strategy](https://github.com/dalibra/nethacker/tree/c9c35e3da1c0f4cdc13fb537f306dc74a898afe5)
+The expedition and descent engines build on our earlier releases and IlyaBolkisev’s Valkyrie. The manifest retains the parent programs and their attributions. [Previous expedition](https://github.com/dalibra/nethacker/tree/3bde6fc64d01d1ec693ccf6fb53634fc43f2dfa4) · [Earlier return strategy](https://github.com/dalibra/nethacker/tree/e7e61912e7170ed6508fe1ab5558cecb873cbfa1) · [IlyaBolkisev’s program](https://github.com/IlyaBolkisev/nethacker/tree/3ada15dc0f2716878de375b422424b320692f2fa)
 
 From the root of this checkout, run the official arena with Docker to reproduce the development game.
 
@@ -17,6 +17,8 @@ docker run --rm --platform linux/amd64 --network none -v "$PWD:/sol:ro" \
   --batch "[[723,\"val-dwa-law-fem\"]]" --secret dev --evaluation-id castle-confirmation-v1 \
   --max-parallel-evals 1 --out /tmp/episode.json && cat /tmp/episode.json'
 ```
+
+For public dungeon 14, use trajectory 14, public seed stream `public`, and evaluation ID `local` in the same Docker command. The full public objective contains 15 dungeons.
 
 The repository root is the solution: `bot.py` exposes `make_agent()` (the hub's verifier scores the repo root).
 
