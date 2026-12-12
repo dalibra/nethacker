@@ -6567,6 +6567,7 @@ class DiveLogic:
     def _deep_threat(self):
         """The couatl that bites through Elbereth is a Gehennom / deep-dungeon problem.
         On the early levels the same 'It bites' latch walks a level-5 character into a rothe."""
+        # Depth 20, not earlier: the same latch on Dlvl 1-8 walked into a rothe.
         return self.agent.blstats.depth >= 20 or self.in_gehennom()
 
     def _escape_unseen(self):
