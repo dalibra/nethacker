@@ -14,7 +14,7 @@ RIDERS={i for i in range(nh.NUMMONS) if nh.permonst(i).mname in ('Death','Famine
 
 class TemplePath:
     def __init__(self,style):
-        from nhbot.field_wizard.astral_finish import AstralOffering
+        from nhbot.return_rooms.astral_finish import AstralOffering
         self.offering=AstralOffering()
         self.style=style
         self.astral_targets=[]
@@ -30,7 +30,7 @@ class TemplePath:
         self.rest=None
 
     def prepare(self,obs,msg):
-        from nhbot.field_wizard.tower_layout import LAYOUT
+        from nhbot.return_rooms.tower_layout import LAYOUT
         b,g=obs['blstats'],obs['glyphs']
         y,x,now=int(b[1]),int(b[0]),int(b[20])
         if not self.astral_targets:
@@ -61,11 +61,6 @@ class TemplePath:
         if self.rest!=(now,y,x):
             self.visits[y,x]+=1
             self.rest=now,y,x
-        if self.door and (b'succeed in unlocking' in msg or b'door opens' in msg):
-            self.locked.discard(self.door)
-        if self.door and b'lock it?' in msg and b'unlock it?' not in msg:
-            self.locked.discard(self.door)
-            return ord('n')
         if self.door and b'locked' in msg and b'unlock' not in msg:
             self.locked.add(self.door)
         if self.motion and b'really attack' in msg:
@@ -96,11 +91,6 @@ class TemplePath:
         # is several turns away. The monsters can move before we reach it.
         penalty[max(0,y-1):y+2,max(0,x-1):x+2]+=3.*count[max(0,y-1):y+2,max(0,x-1):x+2]
         goals={p:i for i,p in enumerate(self.astral_targets) if p not in self.altar_bad}
-        court = 'near'
-        if goals and court != 'near':
-            preferred = {'right': 2, 'middle': 1, 'left': 0}[court]
-            if self.astral_targets[preferred] in goals:
-                goals = {self.astral_targets[preferred]: preferred}
         if not goals:
             return None
         dist={(y,x):0.}

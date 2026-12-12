@@ -1,30 +1,35 @@
-# Lawful Valkyrie pilgrimage
+# Returning through the Wizard’s Tower with the Amulet of Yendor
 
-A single agent played a lawful dwarven Valkyrie from dungeon level one through the Sanctum and all five elemental endgame levels. On turn 44,385 it offered the genuine Amulet of Yendor on Tyr's lawful high altar. NLE ended the game with `ASCENDED` (15), and the local NetHackers arena recorded progress 1.0. This independent run began on an unselected ordinary start. The agent chose all 118,489 actions from observations. [Run record](ascension.json)
+On NetHackers public dungeon 14, this policy took the genuine Amulet from the Sanctum and carried it back to the top of the Wizard’s Tower. It reached Gehennom level 12 with 125 of 125 HP on turn 44,645. The agent chose all 130,817 inputs from character creation. This milestone records the return journey. [Public dungeon evidence](tower-return.json)
 
-The development case uses dungeon 63, seed namespace `dev`, and evaluation ID `quest-sinks-1`. Every action in the winning run matched an independently verified native trajectory. The SHA-256 of the uncompressed sequence of one-byte NLE action indices is `edae5c3f2836fd7c7f3ec3fe93ddbf00e9999d6b30c06579a324e8f0c9bb61a3`. Repeated natural starts on this dungeon can produce a different encounter on level 14. A captain can appear next to the Valkyrie when she falls through the floor. The tournament uses separate sets of 15 dungeons.
+The same policy completed an ordinary development dungeon as a lawful dwarven Valkyrie. It crossed all four elemental planes and offered the genuine Amulet to Tyr on turn 43,324. The game returned `ASCENDED` after 94,308 agent decisions. [Development ascension evidence](ascension.json)
 
-| First entry | Game turn | Hit points |
-| --- | ---: | ---: |
-| Earth | 43,899 | 131 |
-| Air | 43,958 | 131 |
-| Fire | 44,105 | 40 |
-| Water | 44,212 | 131 |
-| Astral | 44,344 | 131 |
-| Offering to Tyr | 44,385 | 31 |
+When the Valkyrie finds a lamp early and has two spare meals, she can pursue an extended quest. The policy reconstructs this opening exclusively from observations and actions of its current game. During the return through the middle tower, she uses a carried wand to become invisible, estimates danger from monsters she can see, and chooses a route to the ladder. A hungry, healthy Valkyrie who has exhausted her carried food and already prayed twice can also interrupt shallow training to search another floor for food.
 
-The agent remembers stairs during the descent, recovers the invocation items, and opens the way into the Sanctum. On the way home it reuses observed stairs, protects its pick-axe, and manages food. At the elemental planes it uses digging, levitation, recoil and the moving portal. [Return strategy](nhbot/return_pilgrimage63.py)
+The expedition and descent engines build on our earlier releases and IlyaBolkisev’s Valkyrie. The manifest retains the parent programs and their attributions. [Previous expedition](https://github.com/dalibra/nethacker/tree/3bde6fc64d01d1ec693ccf6fb53634fc43f2dfa4) · [Earlier return strategy](https://github.com/dalibra/nethacker/tree/e7e61912e7170ed6508fe1ab5558cecb873cbfa1) · [IlyaBolkisev’s program](https://github.com/IlyaBolkisev/nethacker/tree/3ada15dc0f2716878de375b422424b320692f2fa)
 
-The Astral combat tree learned 70 tactical decisions from one development traversal. It first aims for the central temple. Distances are relative to the entrance and altar positions on the published Astral layout. It uses nearby glyphs, recent actions, hit points and conditions to choose movement or equipment actions. A blind hero can remove a levitation ring to feel the altar. The agent compares the altar alignment reported by the game to its own alignment before offering the Amulet recovered from the Sanctum. Other assignments of alignments to temples have not been independently won with this tree. [Astral policy](astral_guidance.py) · [Decision tree](court_tree.json)
-
-From the repository root, this command starts the development case in the pinned official arena image.
+From the root of this checkout, run the official arena with Docker to reproduce the development game.
 
 ```sh
 image=ghcr.io/dunnolab/nethackers-arena@sha256:202125426ccd8984bb4b640240ce72d3d8154fb6652eadb44719bfe3d584274a
 docker run --rm --platform linux/amd64 --network none -v "$PWD:/sol:ro" \
   --entrypoint sh "$image" -c 'python -m nethackers.arena.run --solution /sol \
-  --batch "[[63,\"val-dwa-law-fem\"]]" --secret dev --evaluation-id quest-sinks-1 \
+  --batch "[[723,\"val-dwa-law-fem\"]]" --secret dev --evaluation-id castle-confirmation-v1 \
   --max-parallel-evals 1 --out /tmp/episode.json && cat /tmp/episode.json'
 ```
 
-The solution exports `make_agent()` from `bot.py`. The main engine descends from AutoAscend. The Healer and Samurai retain the five specialist engines used by the inherited identity routing. The solution manifest lists parent programs, influences, and the license files for the reused engines and NetHack room layouts. [Lineage and licenses](nethackers.solution.json)
+For public dungeon 14, use trajectory 14, public seed stream `public`, and evaluation ID `local` in the same Docker command. The full public objective contains 15 dungeons.
+
+The repository root is the solution: `bot.py` exposes `make_agent()` (the hub's verifier scores the repo root).
+
+- `nhbot/` — the main engine, an AutoAscend descendant forked from daglar-dragomirov/nethacker's `pf_s25p`
+  (vkurenkov's "jawfish" s25 line); MIT, see `LICENSE`.
+- `pf_hg/`, `pf_hh/`, `pf_pa/`, `pf_v35/`, `pf_v25/` — specialist engines from the same lineage, routed per identity
+  in `bot.py` (Healers, Samurai), as in daglar-dragomirov/nethacker@e29eb82 (`pf_pa`, `pf_v25`: no longer routed).
+- `roles.py` — per-identity overrides of engine settings.
+- `tools/` — evaluation helpers (not used by the bot): `sweep.py` (official `nethackers eval` over identities),
+  `devrun.py` (native or in-container runs on held-out seeds with death diagnostics), `devcmp.py` (paired A/B
+  comparison), `bands.py`, `summary.py`. They write to a workspace outside the repo (`$NH_WORK`, default: the
+  repo's parent directory).
+
+Changes over the parent engines are listed in `CHANGES.md`.

@@ -9,10 +9,11 @@ from .strategy import Strategy
 
 CONFLICT = O.from_name('conflict', nh.RING_CLASS)
 WISH_CONFLICT = 'blessed ring of conflict'
-SLOW = O.from_name('slow digestion', nh.RING_CLASS)
-WISH_SLOW = 'blessed ring of slow digestion named #sustenance'
 CONTROL = O.from_name('teleport control', nh.RING_CLASS)
 WISH_CONTROL = 'blessed ring of teleport control named #questcompass'
+SLOW = O.from_name('slow digestion', nh.RING_CLASS)
+WISH_SLOW = 'blessed ring of slow digestion named #sustenance'
+WISH_ROD = 'blessed wand of death named #rodney'
 GUARDS = {'xorn', 'ettin', 'winged gargoyle', 'master mind flayer', 'mind flayer',
           'minotaur', 'Olog-hai', 'ice troll', 'rock troll', 'troll', 'captain',
           'baluchitherium', 'titanothere', 'mumak', 'purple worm', 'titan'}
@@ -28,14 +29,20 @@ def choose(agent, known):
     from . import power, quest_kit
     if not at_castle(agent):
         return None
-    if agent.carried_food_nutrition() < 1600 and 'horn of plenty' not in known:
+    if 'teleport control' not in known:
+        return WISH_CONTROL
+    if not getattr(agent, '_quest_purge_wished', False):
+        return '3 uncursed scrolls of genocide named #specific'
+    if 'slow digestion' not in known:
+        return WISH_SLOW
+    if not getattr(agent, '_quest_death_wished', False) and not any(
+            it.is_wand() and it.is_unambiguous() and it.object.name == 'death'
+            and not agent.inventory.is_known_empty(it) for it in agent.inventory.items):
+        return WISH_ROD
+    if 'horn of plenty' not in known and agent.carried_food_nutrition() < 1600:
         return quest_kit.WISH_PROVISIONS
     if 'conflict' not in known:
         return WISH_CONFLICT
-    if getattr(agent, '_quest_new_castle_wand', False) and 'slow digestion' not in known:
-        return WISH_SLOW
-    if jf_config.QUEST_CASTLE_ORB and 'teleport control' not in known:
-        return WISH_CONTROL
     if 'speed boots' not in known:
         return power.WISH_SPEED
     if 'levitation' not in known:
@@ -86,49 +93,6 @@ def repel_guards(agent):
 
 
 @Strategy.wrap
-def finish_outfitting(agent):
-    from . import tele_route
-    from .castle_front import TOWERS
-    from .glyph import Hunger
-    if not getattr(agent, '_quest_new_castle_wand', False) or not at_castle(agent):
-        yield False
-        return
-    bl = agent.blstats
-    here = agent.global_logic.dive.castle._pos()
-    ring = agent.inventory.items
-    prop = agent.character.prop
-    wand = tele_route.wishing_wand(agent)
-    if (not any(here == chest for _, _, _, chest, _ in TOWERS.values()) or wand is None
-            or bl.hitpoints < .72 * bl.max_hitpoints or bl.hunger_state >= Hunger.WEAK
-            or prop.hallu or prop.blind or prop.confusion or prop.stun or prop.polymorph):
-        yield False
-        return
-    if getattr(agent, '_outfitting_since', None) is None:
-        agent._outfitting_since = bl.time
-    if bl.time - agent._outfitting_since >= 165:
-        yield False
-        return
-    known = {i.object.name for i in ring if i.is_unambiguous()}
-    if {'horn of plenty', 'conflict', 'slow digestion', 'teleport control'} <= known:
-        yield False
-        return
-    scroll = tele_route.charging_scroll(agent)
-    if scroll is not None and tele_route._known_empty(agent,wand) and not tele_route._recharged(agent,wand):
-        yield True
-        tele_route._read_charging(agent,wand,scroll)
-        return
-    if getattr(agent, '_outfit_attempt', 0) >= 120:
-        yield False
-        return
-    yield True
-    agent._outfit_attempt = getattr(agent, '_outfit_attempt', 0) + 1
-    if agent._outfit_attempt % 20 == 1:
-        agent.log(f'QUEST CASTLE preparing on the chest with {wand.text!r} (attempt {agent._outfit_attempt})')
-    agent.zap(wand,None)
-    ring.update(force=True)
-
-
-@Strategy.wrap
 def wear_conflict(agent):
     from . import power_route
     if (not getattr(agent, '_quest_castle_stocked', False) or not at_castle(agent)
@@ -136,15 +100,15 @@ def wear_conflict(agent):
             or agent.blstats.time < getattr(agent, '_conflict_retry', 0)):
         yield False
         return
-    if getattr(agent, '_quest_new_castle_wand', False):
-        desired = (CONFLICT, SLOW)
-    else:
-        desired = (CONFLICT, CONTROL) if jf_config.QUEST_CASTLE_ORB else (CONFLICT,)
-    ring = next((it for goal in desired for it in agent.inventory.items if it.shop_status == Item.NOT_SHOP
-                 and it.is_unambiguous() and it.object == goal and not it.equipped and it.status != Item.CURSED), None)
+    desired = (CONTROL, SLOW)
     worn = power_route.worn_rings(agent)
-    spare = next((it for it in worn if not (it.is_unambiguous() and it.object in desired)
-                  and not power_route.known_cursed(it)), None)
+    equipped = {it.object for it in worn if it.is_unambiguous()}
+    ring = next((it for goal in desired if goal not in equipped for it in agent.inventory.items
+                 if it.shop_status == Item.NOT_SHOP and it.is_unambiguous() and it.object == goal
+                 and not it.equipped and it.status != Item.CURSED), None)
+    spare = next((it for it in worn if not power_route.known_cursed(it)
+                  and (not it.is_unambiguous() or it.object not in desired
+                       or sum(other.is_unambiguous() and other.object == it.object for other in worn) > 1)), None)
     if ring is None or (len(worn) >= 2 and spare is None):
         yield False
         return

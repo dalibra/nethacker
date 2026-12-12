@@ -17,6 +17,8 @@ QUEST_EXPECTED_LEVEL = 0
 QUEST_WRAITH_PREP = False
 QUEST_DEFER_REFLECTION = False
 QUEST_CASTLE_ORB = True
+QUEST_LAMP_TOUR = 0
+QUEST_LAMP_TRAIN = False
 QUEST_LAST_TRAVEL = 'levitation'
 QUEST_CASTLE_TRAINING = 'wraiths'
 QUEST_GUARDIAN = False
@@ -651,7 +653,9 @@ PRAYER_RECORD_FIX = True
 # of them died within 300 turns.
 DEMON_FIX = True
 DEMON_VIGIL_RADIUS = 5
-DEMON_VIGIL_TURNS = 400
+# 400 turns let public seed 6 dip a second fountain after the first demon
+# walked off screen (turn 10582, next dip 11024) and die to the pair.
+DEMON_VIGIL_TURNS = 2000
 # fight2 never melees a floating eye we can see (the exploration stall breaker's attack-all mode did: 401
 # paralysis events in 223 dev games, 35 games died frozen)
 FEYE_FIX = False

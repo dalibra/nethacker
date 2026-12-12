@@ -268,15 +268,6 @@ def _inspect(castle, state):
         _log(castle, f'tower {pos}: {len(chests)} chests here')
         return True
     chest = chests[0]
-    # Record the actual unopened tower chest before any container interaction can
-    # interrupt this strategy with a wish. A wand already carried is ineligible.
-    if (getattr(agent, '_wish_recharged', False) and not getattr(agent, '_quest_new_castle_wand', False)
-            and {'bell', 'orb'} <= agent.global_logic.dive.quest_route.carry):
-        from .tele_route import WISH_WAND
-        from .item import flatten_items
-        packed = flatten_items(agent.inventory.items)
-        if not any(i.is_unambiguous() and i.object == WISH_WAND for i in packed):
-            agent._quest_untouched_wand_square = agent.current_level().key(), agent.blstats.y, agent.blstats.x
     inv.check_container_content(chest)
     if chest.content is None:
         return _finish(castle, state, 'could not look into the tower chest')

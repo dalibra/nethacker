@@ -55,17 +55,44 @@ def provision(agent):
                 agent.log(f'QUEST RATIONS found {food.text!r} in the pile')
                 inv.eat(food)
             return
-    if (bl.time < getattr(agent, '_quest_ration_retry', 0) or getattr(agent, '_quest_horn_dry', False)
-            or agent.carried_food_nutrition() >= 650):
+    if bl.time < getattr(agent, '_quest_ration_retry', 0) or agent.carried_food_nutrition() >= 650:
         yield False
         return
     horn = next((it for it in inv.items if known_horn(it)), None)
-    if horn is None or re.search(r':0\)?$', horn.uses or ''):
+    if horn is None:
         yield False
         return
     from .quest_kit import _quiet
-    if not _quiet(agent, 5):
+    if not _quiet(agent, 2 if bl.hunger_state >= Hunger.WEAK else 5):
         yield False
+        return
+    if (getattr(agent, '_quest_horn_dry', False) or getattr(agent, '_quest_wraith_horn_dry', False)
+            or re.search(r':0\)?$', horn.uses or '')):
+        from . import tele_route
+        if agent.character.prop.blind or agent.character.prop.confusion or agent.character.prop.stun:
+            yield False
+            return
+        wished = tele_route.charging_scroll(agent)
+        scrolls = [it for it in inv.items if it.shop_status == Item.NOT_SHOP and it.is_unambiguous()
+                   and it.object == tele_route.CHARGING_SCROLL and it.status != Item.CURSED
+                   and (it.status in (Item.BLESSED, Item.UNCURSED) or it is wished)]
+        wand = tele_route.wishing_wand(agent)
+        if not scrolls or (wand is not None and not tele_route._recharged(agent, wand)
+                           and sum(it.count for it in scrolls) <= 1):
+            yield False
+            return
+        yield True
+        agent._quest_ration_retry = bl.time + 8
+        scroll, target = inv.items.get_letter(scrolls[0]), inv.items.get_letter(horn)
+        with agent.atom_operation():
+            agent.step(A.Command.READ)
+            agent.type_text(scroll)
+            if 'What do you want to charge?' in agent.single_message:
+                agent.type_text(target)
+        if 'glow' in agent.message.lower():
+            agent._quest_horn_dry = agent._quest_wraith_horn_dry = False
+        agent.log(f'QUEST RATIONS recharging the empty horn: {agent.message}')
+        inv.items.update(force=True)
         return
     yield True
     agent._quest_ration_retry = bl.time + 25

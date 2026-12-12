@@ -447,6 +447,9 @@ class Agent:
             action = A.ACTIONS[A.ACTIONS.index(ord(action))]
         observation, reward, done, info = self.env.step(action)
         observation = {k: v.copy() for k, v in observation.items()}
+        _raw = bytes(observation['message']).split(b'\0', 1)[0].decode('latin-1', 'replace')
+        if 'yank' in _raw.lower() or 'bullwhip' in _raw.lower():
+            print(f'STEPMSG {_raw[:180]!r}', flush=True)
         self.step_count += 1
         self._hb_actions[getattr(action, 'name', str(action))] += 1
         self.score += reward
@@ -465,9 +468,38 @@ class Agent:
 
         self.update(observation, additional_action_iterator)
 
+    def _pickup_yanked_weapon(self):
+        """A bullwhip drops Excalibur on this square. Autopickup does not fire, and the
+        next recorded key is another swing. Take it before that swing is chosen."""
+        if getattr(self, '_reclaiming', False):
+            return
+        self._reclaiming = True
+        self._weapon_on_floor = False
+        try:
+            print(f'PICKUP {(self.message or "")[:140]}', flush=True)
+            below = self.inventory.get_items_below_me()
+            wanted = [i for i in below if any(
+                s in (i.text or '') for s in ('Excalibur', 'long sword', 'silver saber'))]
+            if not wanted:
+                print('PICKUP none', flush=True)
+                return
+            self.inventory.pickup(wanted)
+            sword = next((i for i in self.inventory.items
+                          if 'Excalibur' in (i.text or '') and not i.equipped), None)
+            if sword is not None:
+                self.inventory.wield(sword)
+                print(f'WIELD {sword.text}', flush=True)
+        finally:
+            self._reclaiming = False
+            self._weapon_on_floor = False
+
     def update(self, observation, additional_action_iterator=None):
         self._observation = observation
         done = self.update_message_and_popup(observation)
+        raw = bytes(observation['message']).split(b'\0', 1)[0].decode('latin-1', 'replace')
+        if 'yanks' in raw and 'Excalibur' in raw and 'from your' not in raw:
+            self._weapon_on_floor = True
+            print(f'RAWLATCH {raw[:160]!r}', flush=True)
         self.global_logic.endgame.observe(observation, self.single_message)
         if self.single_message and 'surtur' in self.single_message.lower():
             self.global_logic.dive.quest_route.duel_message(self.single_message)
@@ -665,6 +697,10 @@ class Agent:
         if getattr(self, '_wish_pending', None) is not None:
             power.learn_wished(self)   # WISH_LEARN: 'p - a granite ring.' names the wished ring
 
+        if getattr(self, '_weapon_on_floor', False) and not getattr(self, '_reclaiming', False):
+            self._pickup_yanked_weapon()
+            return
+
         self.update_state(allow_update=self._atom_operation_allow_update or not self.in_atom_operation,
                           allow_callbacks=not self.in_atom_operation)
         if jf_config.PREP_LOG:
@@ -839,9 +875,11 @@ class Agent:
                         level.corpses_to_eat[y, x][monster_id] = age
                         recorded.append((int(y), int(x)))
                 # tour only: the dive's eating is dive-safety's (the first food arm's dives did worse)
-                if jf_config.CORPSE_TRACK and not self.global_logic.dive.diving:
+                if jf_config.CORPSE_TRACK and (not self.global_logic.dive.diving or
+                        any(k == level.key() and self.blstats.time - at <= 320
+                            for (k, _), at in getattr(self, '_lamp_altar_watch', {}).items())):
                     recorded += self._track_kill_positions(mname, level, recorded)
-                if jf_config.CORPSE_DEBUG:
+                if jf_config.CORPSE_DEBUG or (getattr(self, '_late_water_bless_start', None) is not None and level.dungeon_number == 0 and self.blstats.time - self._late_water_bless_start <= 2000):
                     was = [(int(y), int(x)) for y, x in zip(*utils.isin(self._previous_glyphs, [glyph]).nonzero())]
                     body = [(int(y), int(x)) for y, x in zip(*utils.isin(self.glyphs, [corpse_glyph]).nonzero())]
                     self.log(f'CORPSE kill {mname} recorded={recorded} was_at={was} bodies_now={body} '
@@ -1962,6 +2000,8 @@ class Agent:
         return True
 
     def zap(self, item, direction):
+        if jf_config.QUEST_KIT and item.is_unambiguous() and item.object.name == 'death':
+            self.log(f'QUEST KIT firing {item.text!r} toward {direction}')
         # astra: an empty wand prints "Nothing happens" without asking for a direction, and a blindly
         # queued direction key then becomes a move or a melee attack. Only answer the prompt if it's
         # there, and remember wands that turned out empty.
@@ -3715,6 +3755,36 @@ class Agent:
             self.inventory.eat(item)
             return
         yield False
+
+    @Strategy.wrap
+    def eat_before_faint(self):
+        bl = self.blstats
+        if (bl.hunger_state < Hunger.WEAK or bl.depth > 5 or
+                bl.time < 1800 or self.character.role != Character.VALKYRIE or
+                self.character.race != Character.DWARF or self.character.prop.polymorph):
+            yield False
+        if bl.hunger_state == Hunger.WEAK:
+            since = self._weak_since
+            if since is None or bl.time - since < 24:
+                yield False
+        if self._critically_low_hp() and self.is_safe_to_pray(900):
+            yield False
+        food = []
+        for item in self.edible_carried_food():
+            if item.shop_status != Item.NOT_SHOP or not item.is_unambiguous() or item.is_corpse():
+                continue
+            kind = item.object.name
+            if kind in ('tin','tripe ration','sprig of wolfsbane','eucalyptus leaf','egg'):
+                continue
+            speed = {'lembas wafer': 2, 'cram ration': 3, 'food ration': 5,
+                     'K-ration': 1, 'C-ration': 1}.get(kind, 1)
+            food.append((getattr(item.object, 'nutrition', 0) / speed, item))
+        if not food:
+            yield False
+        meal = max(food, key=lambda pair: pair[0])[1]
+        yield True
+        self.log(f'Eating a carried {meal.object.name} during prolonged weakness')
+        self.inventory.eat(meal)
 
     @utils.debug_log('eat_deep')
     @Strategy.wrap

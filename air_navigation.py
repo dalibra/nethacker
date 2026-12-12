@@ -24,7 +24,7 @@ class AirNavigation:
         self.last_quiver = -100
 
     def observe(self, obs, msg):
-        from nhbot.field_wizard.portal_search import PortalSearch
+        from nhbot.return_rooms.portal_search import PortalSearch
         b, glyphs = obs['blstats'], obs['glyphs']
         y, x, now = int(b[1]), int(b[0]), int(b[20])
         if self.heat is None:

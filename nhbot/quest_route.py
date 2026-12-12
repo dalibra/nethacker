@@ -279,8 +279,12 @@ class ValkyrieQuest:
             wand = guard._wand(('sleep',))[0] or (guard._sleep_or_death() if death_safe else None)
             if wand is not None:
                 return wand, direction
-        # Striking does not bounce. A Valkyrie resists a returning cold ray naturally.
-        for name, safe in (('cold', True), ('lightning', reflect), ('magic missile', death_safe), ('striking', True)):
+        # A force bolt also destroys a drawbridge when it hits the portcullis.
+        from .quest_stronghold import OPEN, CLOSED
+        bridges = set(map(tuple, np.argwhere(utils.isin(level.objects, OPEN, CLOSED))))
+        near_bridge = bridges | {(y+oy, x+ox) for y, x in bridges for oy, ox in ((0,1),(0,-1),(1,0),(-1,0))}
+        striking_safe = not any((a.blstats.y + i*dy, a.blstats.x + i*dx) in near_bridge for i in range(14))
+        for name, safe in (('cold', True), ('lightning', reflect), ('magic missile', death_safe), ('striking', striking_safe)):
             if safe:
                 wand = guard._wand((name,))[0]
                 if wand is not None:

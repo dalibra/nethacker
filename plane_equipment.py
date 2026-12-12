@@ -86,6 +86,20 @@ class PlaneDefense:
         gear = [(int(letter),bytes(raw).split(b'\0',1)[0].lower()) for letter,raw in zip(obs['inv_letters'],obs['inv_strs']) if letter]
         if not any(b'amulet of yendor' in s for _,s in gear):
             return None
+        # Earth, Air, Fire and Water controllers all refuse to move until the Amulet is worn.
+        if not any(b'amulet of yendor' in s and b'being worn' in s for _, s in gear):
+            letter = next(l for l, s in gear if b'amulet of yendor' in s)
+            current = next((l for l, s in gear if b'amulet' in s and b'being worn' in s), None)
+            if current is not None:
+                return self.command(nh.Command.REMOVE, ((b'what do you want',), current))
+            return self.command(nh.Command.PUTON, ((b'what do you want',), letter))
+        if depth == -3 and not any(
+                b'being worn' in s and (b'fire resistance' in s or b'red dragon' in s)
+                for _, s in gear):
+            # Organic water-walking boots burn on the Plane of Fire without fire resistance.
+            boots = next((l for l, s in gear if b'water walking' in s and b'being worn' in s), None)
+            if boots is not None:
+                return self.command(nh.Command.TAKEOFF, ((b'what do you want',), boots))
         if self.flight is not None and depth==-2:
             key=self.flight.key(obs,gear,self.command,self.ignore)
             if key is not None:

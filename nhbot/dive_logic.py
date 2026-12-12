@@ -1531,6 +1531,9 @@ class DiveLogic:
         return self._align_est - 13 * (1 + witnesses) >= ALIGN_MARGIN
 
     def should_dive(self):
+        from . import quest_lamp_tour
+        if quest_lamp_tour.active(self):
+            return False
         if self.diving:
             return True
         agent = self.agent
@@ -1548,6 +1551,18 @@ class DiveLogic:
         # and flesh golems -- difficulty 10-11, impossible below XL ~8 there)
         planned = bool(EARLY_DIVE_XL) and gl.milestone == Milestone.BE_ON_FIRST_LEVEL and xl >= EARLY_DIVE_XL \
             and not agent.prayer_failed
+        turn = int(agent.blstats.time)
+        if xl != getattr(self, '_training_xl', None):
+            self._training_xl = xl
+            self._training_since = turn
+        if (turn >= 9000 and turn - self._training_since >= 3000 and 5 <= xl <= 7
+                and gl.milestone == Milestone.BE_ON_FIRST_LEVEL and not agent.prayer_failed
+                and agent.current_level().dungeon_number == Level.DUNGEONS_OF_DOOM
+                and agent.blstats.depth <= 5 and agent.blstats.armor_class <= 2
+                and agent.blstats.hitpoints * 5 >= agent.blstats.max_hitpoints * 4
+                and agent.blstats.hitpoints >= 60 and agent.carried_food_nutrition() >= 400
+                and self.digging_tool() is not None and agent.blstats.hunger_state <= Hunger.NOT_HUNGRY and not agent.character.prop.blind):
+            planned = True
         xl_trigger = xl >= DIVE_XL or self._sam_grind_over(xl) or \
             (xl >= self._dig_dive_xl() and self.digging_tool() is not None)
         if jf_config.SOKOBAN_TRIP and self._sokoban_trip(xl_trigger, rescue or late_rescue):
@@ -1747,8 +1762,8 @@ class DiveLogic:
         level = agent.current_level()
         dnum = level.dungeon_number
 
-        from . import quest_camp, quest_supplies, quest_fountain
-        if (self.quest_route.plan() or quest_fountain.survey(self) or quest_camp.plan(self)
+        from . import quest_camp, quest_supplies, quest_fountain, quest_lamp_tour
+        if (self.quest_route.plan() or quest_lamp_tour.advance(self) or quest_fountain.survey(self) or quest_camp.plan(self)
                 or agent.global_logic.quest_training.survey() or quest_supplies.survey(self)):
             return
 
@@ -2226,18 +2241,21 @@ class DiveLogic:
         turn = agent.blstats.time
         if 'You unleash a water demon' in agent.message:
             self._demon_vigil_until = turn + (jf_config.DEMON_VIGIL_TURNS if jf_config.DEMON_FIX else 150)
-        if self.shot_recently():
-            yield False
-        if turn > self._demon_vigil_until or agent.current_level().dungeon_number == GEHENNOM:
+        if agent.current_level().dungeon_number == GEHENNOM:
             yield False
         if DiveLogic.WATER_DEMON is None:
             DiveLogic.WATER_DEMON = MON.from_name('water demon')
         y0, x0 = agent.blstats.y, agent.blstats.x
-        # DEMON_FIX: hold while a demon is anywhere close, not just within 2 -- at 3+ fight2 threw daggers
-        # at it from the Elbereth square, which erases the engraving (jf14 s11: 'Olbereth', then melee)
-        radius = jf_config.DEMON_VIGIL_RADIUS if jf_config.DEMON_FIX else 2
+        # A visible water demon is enough. Radius 5 let fight2 throw from the
+        # Elbereth square once the demon stepped one further out (public seed 6:
+        # the throw wiped the word, the fingertip rewrite came out "ElbOreth",
+        # and the demon summoned another). The timer must not drop the vigil
+        # while one is still on screen, and a recent shot must not either.
         all_demons = list(zip(*utils.isin(agent.glyphs, [DiveLogic.WATER_DEMON]).nonzero()))
-        demons = [p for p in all_demons if max(abs(p[0] - y0), abs(p[1] - x0)) <= radius]
+        demons = all_demons if jf_config.DEMON_FIX else [
+            p for p in all_demons if max(abs(p[0] - y0), abs(p[1] - x0)) <= 2]
+        if not demons and (self.shot_recently() or turn > self._demon_vigil_until):
+            yield False
         if not demons:
             yield False
         engraving = (agent.inventory.engraving_below_me or '').lower()
@@ -3551,10 +3569,11 @@ class DiveLogic:
     def dig_first(self):
         """Preempts fight2 while diving with a digging tool: finish the hole rather than walk to a fight."""
         agent = self.agent
-        from . import quest_camp, quest_supplies, quest_fountain
+        from . import quest_camp, quest_supplies, quest_fountain, quest_lamp_tour
         if not DIG_FIRST or not self.diving or (
                 (self.quest_route.wants_portal() or agent.global_logic.quest_training.stay()
-                 or quest_camp.holds_descent(agent) or quest_fountain.needed(self) or quest_supplies.needed(self))
+                 or quest_camp.holds_descent(agent) or quest_fountain.needed(self)
+                 or quest_lamp_tour.active(self) or quest_supplies.needed(self))
                 and agent.blstats.hitpoints * 2 >= agent.blstats.max_hitpoints):
             yield False
         level = agent.current_level()
@@ -8264,18 +8283,6 @@ class DiveLogic:
                 mo = re.search(r'\((-?\d+):(-?\d+)\)', it.text or '')
                 if agent.inventory.is_known_empty(it) or it.comment == 'EMPT' or (mo and int(mo.group(2)) <= 1):
                     wand = wand or it
-        if scroll is not None and getattr(agent, '_quest_new_castle_wand', False):
-            from . import tele_route
-            wishes = tele_route.wishing_wand(agent)
-            spare = sum(it.count for it in agent.inventory.items if
-                        it.is_unambiguous() and it.object == self._CHARGING and it.status != Item.CURSED)
-            if spare < 2 and wishes is not None and not tele_route._recharged(agent, wishes):
-                return None
-            for target in agent.inventory.items:
-                if (target.is_wand() and target.is_unambiguous()
-                        and target.object == O.from_name('death', nh.WAND_CLASS)
-                        and target.text not in self._deep_charge_refused and '(0:0)' in (target.text or '')):
-                    return (scroll, target)
         if scroll is None or wand is None:
             return None
         return (scroll, wand)

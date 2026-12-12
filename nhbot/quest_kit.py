@@ -43,8 +43,6 @@ def levelport_target(agent):
         return None
     from .endgame import kind
     carried = {kind(item.text or '') for item in flatten_items(agent.inventory.items)}
-    if getattr(agent, '_quest_crossing_medusa', False):
-        return int(agent.blstats.depth) + 1
     if (dive.castle.castle_key == agent.current_level().key() and dive.castle.given_up
             and {'bell', 'orb'} <= dive.quest_route.carry):
         return int(agent.blstats.depth) + 1
@@ -164,6 +162,16 @@ def _bell(item):
     return BELL in item.objs or 'silver bell' in (item.text or '').lower()
 
 
+def _altar_quiet(agent, radius):
+    passive = {'floating eye', 'blue jelly', 'brown mold', 'yellow mold', 'red mold', 'green mold'}
+    b = agent.blstats
+    if (getattr(agent,'_late_water_bless_start',None) is not None and not b.gold
+            and b.hitpoints>=.8*b.max_hitpoints and b.dungeon_number==0):
+        passive.add('leprechaun')
+    return all(mon.mname in passive or max(abs(y-b.y), abs(x-b.x)) > radius
+               for _, y, x, mon, _ in agent.get_visible_monsters())
+
+
 def _quiet(agent, radius=6):
     bl = agent.blstats
     return not any(max(abs(y - bl.y), abs(x - bl.x)) <= radius for _, y, x, *_ in agent.get_visible_monsters())
@@ -244,41 +252,6 @@ def castle_provisions(agent):
 
 
 @Strategy.wrap
-def leave_medusa(agent):
-    from . import power_route
-
-    dive = agent.global_logic.dive
-    bl = agent.blstats
-    if (not dive.on_medusa_level() or {'bell', 'orb'} - dive.quest_route.carry
-            or dive.turns_on_level() < 200 or bl.time < getattr(agent, '_quest_medusa_orb_retry', 0)
-            or agent.character.prop.confusion or agent.character.prop.stun or agent.character.prop.polymorph):
-        yield False
-        return
-    stairs = agent.current_level().get_stairs(down=True)
-    if stairs and any(agent.bfs()[pos] >= 0 for pos in stairs):
-        yield False
-        return
-    orb = next((it for it in agent.inventory.items if 'orb of fate' in (it.text or '').lower()), None)
-    if orb is None:
-        yield False
-        return
-    yield True
-    ring = power_route._tc_ring_to_wear(agent)
-    if ring is not None and not power_route.tc_active(agent):
-        agent._quest_medusa_orb_retry = bl.time + 13
-        power_route._put_on(agent, ring, 'control the Orb above the Castle')
-        return
-    agent._quest_medusa_orb_retry = bl.time + 420
-    agent._quest_crossing_medusa = True
-    try:
-        agent.log(f'QUEST KIT invoking the Orb from Medusa after {dive.turns_on_level()} turns on the island')
-        with agent.atom_operation():
-            agent.step(A.Command.INVOKE, iter(agent.inventory.items.get_letter(orb)))
-    finally:
-        agent._quest_crossing_medusa = False
-
-
-@Strategy.wrap
 def leave_blocked_castle(agent):
     """Invoke the quest Orb when a sustained attempt to cross the moat has exhausted its options."""
     from . import power_route
@@ -286,6 +259,10 @@ def leave_blocked_castle(agent):
     dive = agent.global_logic.dive
     bl = agent.blstats
     castle = dive.castle
+    if {'bell','orb'} <= dive.quest_route.carry and castle.castle_key == agent.current_level().key():
+        # Once the Quest is complete, the front and its eastern trap doors give access to the physical chest.
+        yield False
+        return
     if (not jf_config.QUEST_KIT or castle.castle_key != agent.current_level().key()
             or not castle.given_up or {'bell', 'orb'} - dive.quest_route.carry
             or dive.turns_on_level() < 300 or bl.time < getattr(agent, '_quest_castle_orb_time', 0)
@@ -316,7 +293,7 @@ def leave_blocked_castle(agent):
 @Strategy.wrap
 def bless_water(agent):
     """Make holy water on a confirmed coaligned altar, then recover the stack."""
-    if not jf_config.QUEST_KIT:
+    if not jf_config.QUEST_KIT and not any(_lamp(i) for i in agent.inventory.items):
         yield False
         return
     bl = agent.blstats
@@ -331,21 +308,32 @@ def bless_water(agent):
         if water:
             inv.pickup(water)
         return
+    camp = getattr(agent, '_lamp_prayer_camp', None)
+    on_camped_altar = (camp is not None and camp[:2] == (level.key(), (bl.y, bl.x))
+                       and bl.time <= camp[2])
     if (not level.altars or bl.dungeon_number == 1 or agent.step_count < getattr(agent, '_quest_water_retry', 0)
-            or bl.time < 1000 or bl.hunger_state >= Hunger.HUNGRY or bl.hitpoints < .8 * bl.max_hitpoints):
+            or bl.time < 1000 or (bl.hunger_state >= Hunger.HUNGRY and not on_camped_altar)
+            or bl.hitpoints < .8 * bl.max_hitpoints):
         yield False
         return
     altars = [pos for pos, alignment in level.altars.items() if alignment == agent.character.alignment]
     water = [it for it in inv.items if it.shop_status == Item.NOT_SHOP
              and it.is_unambiguous() and it.object == WATER and not _holy(it)]
-    prepare_bell = bl.experience_level >= 12 and not any(_bell(it) and it.status == Item.BLESSED for it in inv.items)
+    prepare_bell = jf_config.QUEST_KIT and bl.experience_level >= 12 and not any(_bell(it) and it.status == Item.BLESSED for it in inv.items)
     if (not altars or not water or any(_holy(it) for it in inv.items)
             or not (prepare_bell or any(_lamp(it) and it.status != Item.BLESSED for it in inv.items))):
         yield False
         return
     prop = agent.character.prop
+    timer = getattr(agent, '_lamp_altar_ready', None)
+    confirmed = timer and timer[:2] == (level.key(), (bl.y, bl.x)) and timer[2] >= (agent.last_prayer_turn or 0)
+    delay = 0 if confirmed else 1200
+    if on_camped_altar and bl.hunger_state >= Hunger.WEAK and getattr(agent, 'prayer_model', None):
+        if agent.prayer_model.p_answered() >= .9:
+            delay = 0
     if (prop.blind or prop.confusion or prop.hallu or prop.stun or prop.polymorph or agent.prayer_failed
-            or not agent.is_safe_to_pray(1200) or not _quiet(agent, 9)):
+            or not agent.is_safe_to_pray(delay)
+            or not (_altar_quiet(agent, 6) if on_camped_altar else _quiet(agent, 9))):
         yield False
         return
     dis = agent.bfs()
@@ -425,28 +413,67 @@ def acquire_lamp(agent):
     for it in inv.get_items_below_me():
         if (it.shop_status == Item.FOR_SALE and _lamp(it) and 0 < it.price <= agent.blstats.gold
                 and (it.is_unambiguous() or it.price >= 40) and not power_route.known_cursed(it)):
+            before = {inv.items.get_letter(i): i.count for i in inv.items if _lamp(i)}
             agent.log(f'QUEST KIT purchasing {it.text!r} for {it.price}')
             inv.pickup(it, 1)
             inv.pay_or_drop_unpaid()
+            for owned in inv.items:
+                if not _lamp(owned) or owned.shop_status != Item.NOT_SHOP:
+                    continue
+                letter = inv.items.get_letter(owned)
+                if owned.count > before.get(letter, 0):
+                    agent.__dict__.setdefault('_paid_lamps', set()).add(letter)
             return
+
+
+def _early_lamp_ground(agent):
+    b = agent.blstats
+    level = agent.current_level()
+    pos = b.y, b.x
+    prop = agent.character.prop
+    return (agent.character.role == agent.character.VALKYRIE and level.dungeon_number in (0, 2)
+            and 1 <= b.depth < 18 and b.experience_level >= 6 and b.hitpoints >= 60
+            and b.hitpoints * 10 >= b.max_hitpoints * 9 and b.armor_class <= 4
+            and b.hunger_state < Hunger.HUNGRY and not level.shop[pos] and not agent._on_altar()
+            and not (prop.blind or prop.confusion or prop.stun or prop.hallu or prop.polymorph)
+            and not agent.hands_welded() and agent.can_engrave() and _quiet(agent, 8))
 
 
 @Strategy.wrap
 def use_resources(agent):
     from . import power_route
 
-    if not jf_config.QUEST_KIT:
+    if not jf_config.QUEST_KIT and agent.character.role != agent.character.VALKYRIE:
         yield False
         return
     bl = agent.blstats
+    inv = agent.inventory
+    pending = getattr(agent, '_lamp_restore', None)
+    if pending:
+        held = inv.items.main_hand
+        prior_letter, prior_glyph, lamp_letter = pending
+        agent._lamp_restore = None
+        if held is not None and inv.items.get_letter(held) == lamp_letter:
+            prior = next((i for i in inv.items if inv.items.get_letter(i) == prior_letter and prior_glyph in i.glyphs), None)
+            if prior is not None:
+                yield True
+                inv.wield(prior)
+                return
     if agent.step_count < getattr(agent, '_quest_kit_retry', 0) or agent.character.prop.polymorph:
         yield False
         return
     items = [it for it in agent.inventory.items if it.shop_status == Item.NOT_SHOP]
     lamps = [it for it in items if _lamp(it)]
+    lamp_letters = {inv.items.get_letter(i) for i in lamps}
+    paid = agent.__dict__.setdefault('_paid_lamps', set())
+    spent = agent.__dict__.setdefault('_spent_lamps', set())
+    paid.intersection_update(lamp_letters)
+    spent.intersection_update(lamp_letters)
     level_potions = [it for it in items if it.category == nh.POTION_CLASS and GAIN_LEVEL in it.objs
                      and set(it.objs) <= HIGH_PRICE_POTIONS and it.status != Item.CURSED]
     bell = next((it for it in items if _bell(it) and it.status != Item.BLESSED), None)
+    if not jf_config.QUEST_KIT:
+        level_potions, bell = [], None
     if not lamps and not level_potions and bell is None:
         yield False
         return
@@ -491,25 +518,68 @@ def use_resources(agent):
             agent._quest_kit_retry = agent.step_count + 10
             power_route._dip(agent, lamp, holy, 'bless the lamp before releasing the djinni')
             return
-    # An oil lamp has the same appearance as a magic lamp. Eight ordinary rubs miss a charged
-    # magic lamp only (2/3)^8 of the time. A cursed lamp would weld itself into our hand.
+    # A lamp can be put down even when cursed (wield.c will_weld). Its djinni could be hostile.
     attempts = getattr(agent, '_quest_lamp_rubs', {})
     for it in lamps:
         letter = agent.inventory.items.get_letter(it)
         key = (letter, it.glyphs[0])
-        if attempts.get(key, 0) >= 8:
+        limit = 24 if it.status == Item.BLESSED and it.is_unambiguous() and it.object == MAGIC_LAMP else 8
+        if letter in spent or attempts.get(key, 0) >= limit or power_route.known_cursed(it):
             continue
-        if it.status != Item.BLESSED:
-            # Save an ordinary lamp for holy water while the hero can still reach the early shops.
-            if (bl.depth < 17 or bl.hitpoints < 65 or not power_route.buc_known(it)
-                    or power_route.known_cursed(it) or not _quiet(agent, 10)):
-                continue
+        early = it.status != Item.BLESSED and _early_lamp_ground(agent)
+        if it.status != Item.BLESSED and not early and (
+                bl.depth < 17 or bl.hitpoints < 65 or not power_route.buc_known(it) or not _quiet(agent, 10)):
+            continue
+        if not jf_config.QUEST_KIT and not (early or it.status == Item.BLESSED):
+            continue
         yield True
         agent._quest_lamp_rubs = attempts
-        attempts[key] = attempts.get(key, 0) + 1
-        agent._quest_kit_retry = agent.step_count + 3
-        with agent.atom_operation():
-            agent.step(A.Command.RUB, iter(letter))
-        agent.inventory.items.update(force=True)
+        agent._quest_kit_retry = agent.step_count + 4
+        if early and (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+            if not agent.engrave('Elbereth') or (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+                agent._quest_kit_retry = agent.step_count + 30
+                return
+        previous = agent.inventory.items.main_hand
+        previous_letter = agent.inventory.items.get_letter(previous) if previous is not None else None
+        if previous is not None and previous_letter != letter:
+            agent._lamp_restore = previous_letter, previous.glyphs[0], letter
+        origin = 'paid shop lamp' if letter in paid else 'carried lamp'
+        for _ in range(min(8, limit - attempts.get(key, 0))):
+            it = next((i for i in agent.inventory.items if _lamp(i) and i.shop_status == Item.NOT_SHOP
+                       and agent.inventory.items.get_letter(i) == letter), None)
+            if it is None or not _quiet(agent, 6) or agent.character.prop.hallu or agent.character.prop.confusion:
+                break
+            if early and (agent.inventory.engraving_below_me or '').lower() != 'elbereth':
+                break
+            attempts[key] = attempts.get(key, 0) + 1
+            mark = len(agent._message_history)
+            agent.log(f'FIELD LAMP rub {attempts[key]}/{limit} on {it.text!r}, {origin}, Elbereth={early}')
+            old_source = getattr(agent, 'wish_source', None)
+            agent.wish_source = 'lamp'
+            try:
+                with agent.atom_operation():
+                    agent.step(A.Command.RUB, iter(letter))
+            finally:
+                agent.wish_source = old_source
+            reply = ' '.join(dict.fromkeys(agent._message_history[mark:] + [agent.message]))
+            # The wish prompt echoes every typed prefix; keep the actual game result readable.
+            result = reply.split('For what do you wish?', 1)[0]
+            agent.log(f'FIELD LAMP result {result[:340]!r}')
+            agent.inventory.items.update(force=True)
+            if any(word in reply.lower() for word in ('puff of smoke', 'smell smoke')):
+                agent.log('FIELD LAMP charged magic lamp confirmed by its puff of smoke')
+            if any(word in reply.lower() for word in ('djinni', 'for an object', 'in your debt')):
+                spent.add(letter)
+                break
+            if 'welded' in reply.lower():
+                break
+        if previous_letter is not None and previous_letter != letter:
+            weapon = next((i for i in agent.inventory.items
+                           if agent.inventory.items.get_letter(i) == previous_letter
+                           and i.glyphs[0] == previous.glyphs[0]), None)
+            if weapon is not None and agent.inventory.items.main_hand is not weapon:
+                if agent.inventory.wield(weapon):
+                    agent.log(f'FIELD LAMP restored {weapon.text!r}')
+        agent._lamp_restore = None
         return
     yield False

@@ -25,7 +25,7 @@ class FireTrail:
         self.stuck = None
 
     def observe(self, obs, msg):
-        from nhbot.field_wizard.portal_search import PortalSearch
+        from nhbot.return_rooms.portal_search import PortalSearch
         b,g = obs['blstats'],obs['glyphs']
         pos = int(b[1]),int(b[0])
         now = int(b[20])

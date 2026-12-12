@@ -17,7 +17,7 @@ class AirCrossing:
         self.tick=None
 
     def key(self,obs,gear,command):
-        from nhbot.field_wizard.portal_search import PortalSearch
+        from nhbot.return_rooms.portal_search import PortalSearch
         b=obs['blstats']; g=obs['glyphs']; now=int(b[20]);y,x=int(b[1]),int(b[0]);pos=y,x
         message=bytes(obs['message']).split(b'\0',1)[0].decode('latin1').lower()
         if self.heat is None:

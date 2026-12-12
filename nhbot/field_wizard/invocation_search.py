@@ -122,7 +122,7 @@ class InvocationSearch:
                 obs, tower, level, pos, terrain, bag, [known], walking, diagonal, dis
             )
         if stage is not None or level[1] < 19:
-            orb = next((l for l, name in bag if "orb of fate" in name), None)
+            orb = tower._item(bag, ["orb of fate"])
             control = tower._item(bag, ["ring of teleport control"])
             if (
                 orb
@@ -133,8 +133,9 @@ class InvocationSearch:
             ):
                 rings = [raw for _, raw in bag if "on left" in raw or "on right" in raw]
                 if dict(bag)[control] in rings:
-                    # Before the invocation NetHack clamps a deeper request to the vibrating-square floor.
-                    self.orb_input = [ord("9"), ord("9"), 13]
+                    # Every ordinary Gehennom is at least twenty floors deep. Nineteen is always legal before invocation.
+                    relative19 = int(bl[nh.NLE_BL_DEPTH]) - level[1] + 19
+                    self.orb_input = [*map(ord, str(relative19)), 13]
                     self.next_jump = now + 120
                     return tower.queue(
                         nh.Command.INVOKE, (("what do you want to invoke",), orb)

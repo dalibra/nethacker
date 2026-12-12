@@ -248,6 +248,10 @@ class FrontDoor:
         if self._returning_for_valley() and not self.agent.character.prop.polymorph:
             return True
         need_treasury = {'bell', 'orb'} <= self.dive.quest_route.carry
+        if need_treasury and not self.done and not self.agent.character.prop.polymorph:
+            from . import postquest_wands
+            if postquest_wands.available(self):
+                return True
         if not jf_config.FRONT_V3 or self.done or self.agent.character.prop.polymorph or \
                 (self._pos()[0] >= 57 and self.phase != 'wand') or \
                 (not need_treasury and (c._floating() or c._cold_source() is not None)):
@@ -275,6 +279,9 @@ class FrontDoor:
             return False
         if self._pos()[0] >= 57 and self.phase != 'wand':
             return False   # east side: the back door is the castle logic's (the NE/SE towers are x 56-60)
+        from . import postquest_wands
+        if postquest_wands.available(self):
+            return True
         return (getattr(self, '_gate_sealed', False) or self._open() or self._opener() is not None
                 or castle_music.instrument(self) is not None or self._bridge_bell() is not None)
 
@@ -795,6 +802,9 @@ class FrontDoor:
             self.span_filled = True   # a monster on the span later hides the floor (fs4-k4 s7 stopped on it)
         if self._held() and self._held_escape():
             return True
+        from . import postquest_guard
+        if postquest_guard.sleep_line(self):
+            return True
         music_position = pos in castle_music.PLAY_SPOTS
         if (not music_position or self._open()) and castle_music.disrupt_guards(self):
             return True
@@ -843,6 +853,9 @@ class FrontDoor:
                 bell = self._bridge_bell()
                 if bell is not None and opener is None:
                     return self._ring_bridge_bell(bell)
+            from . import postquest_wands
+            if postquest_wands.open_with_last_charges(self):
+                return True
             if not self._span_dry():
                 if self._fill_step():
                     return True

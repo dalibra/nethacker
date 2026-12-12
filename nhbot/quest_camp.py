@@ -9,6 +9,21 @@ from .level import Level
 from .quest_kit import GAIN_LEVEL
 
 
+def expedition(agent):
+    if not jf_config.QUEST_LAMP_TRAIN or not getattr(agent, '_lamp_tour_done', False):
+        return False
+    b = agent.blstats
+    if b.armor_class > 1 or b.max_hitpoints < 60 or b.experience_level < 8:
+        return False
+    if getattr(agent, '_lamp_training_start', None) is None:
+        if agent.carried_food_nutrition() < 1800:
+            return False
+        agent._lamp_training_start = b.time
+        agent.log(f'QUEST CAMP starting natural experience training with {agent.carried_food_nutrition()} nutrition')
+    return (b.time - agent._lamp_training_start < 30000 and b.hunger_state < Hunger.WEAK
+            and not (agent.prayer_failed and agent.carried_food_nutrition() < 200))
+
+
 def target(agent):
     b = agent.blstats
     if (not jf_config.QUEST_KIT or not 6 <= b.experience_level < 14 or b.dungeon_number != Level.DUNGEONS_OF_DOOM
@@ -19,12 +34,17 @@ def target(agent):
     potions = sum(it.count for it in agent.inventory.items if it.category == nh.POTION_CLASS
                   and it.status != Item.CURSED and it.is_unambiguous() and it.object == GAIN_LEVEL)
     goal = 14 - potions
+    if expedition(agent) and b.experience_level < goal:
+        return goal
     gap = 5 if jf_config.QUEST_EXPECTED_LEVEL >= 11 else 3
     return goal if potions >= 3 and b.experience_level < goal <= min(11, b.experience_level + gap) else None
 
 
 def floors(agent):
     b = agent.blstats
+    if expedition(agent):
+        low = max(8, min(15, b.experience_level + 1))
+        return low, low + 3
     if jf_config.QUEST_EXPECTED_LEVEL >= 11 and b.armor_class <= 0 and b.max_hitpoints >= 50:
         low = max(5, min(10, b.experience_level - 1))
         return low, low + 3
@@ -53,7 +73,7 @@ def plan(dive):
     if started is None:
         a._camp_started = b.time
         a.log(f'QUEST CAMP holding the dive until XL{goal}, with {14-goal} known level potions')
-    elif b.time - started > 14000:
+    elif b.time - started > (30000 if expedition(a) else 14000):
         a._next_camp = b.time + 1200
         a._camp_started = None
         return False

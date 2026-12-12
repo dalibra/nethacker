@@ -9,6 +9,7 @@ from . import soko_solver
 from . import utils
 from . import jf_config
 from . import power
+from . import late_lamp_water, late_offering
 from . import quest_kit
 from . import quest_castle_stock
 from . import quest_rations
@@ -17,7 +18,7 @@ from . import quest_armor
 from . import quest_food
 from . import castle_power
 from . import castle_cross
-from . import castle_front
+from . import castle_front, postquest_frost, postquest_conversion
 from . import castle_landing
 from . import mino_guard
 from . import known_items
@@ -96,7 +97,7 @@ class ItemPriority(ItemPriorityBase):
             from .quest_supplies import instrument
             seeking = 'bell' in self.agent.global_logic.dive.quest_route.carry
             for item in items:
-                if quest_kit.keep(item) or (seeking and item.shop_status == Item.NOT_SHOP and instrument(item)):
+                if late_lamp_water.keep(item,self.agent) or late_offering.keep(item,self.agent) or quest_kit.keep(item) or (seeking and item.shop_status == Item.NOT_SHOP and instrument(item)):
                     add_item(item)
 
         for item in items:
@@ -1206,12 +1207,14 @@ class GlobalLogic:
             # teleportation take us to the Valley and on to Gehennom's bottom-1 -- above the fight and the dive
             .preempt(self.agent, [
                 tele_route.teleport_route_strategy(self.agent),
+                late_lamp_water.release_by_stairs(self.agent).repeat(),
+                late_lamp_water.sanctify(self.agent).repeat(),
+                late_lamp_water.seek(self.agent).repeat(),
                 quest_kit.use_resources(self.agent).every(5),
                 quest_armor.equip(self.agent).every(6),
                 quest_food.eat_for_resistance(self.agent).every(5),
                 quest_kit.bless_water(self.agent).every(9),
                 quest_kit.acquire_lamp(self.agent).every(13),
-                quest_kit.leave_medusa(self.agent).every(12),
                 quest_kit.leave_blocked_castle(self.agent).every(8),
             ])
             # TC_ROUTE (power_route.py): teleport control + a sure level-teleport trigger in hand -> the Valley (and
@@ -1237,11 +1240,10 @@ class GlobalLogic:
                 endgame_bridge.strategy(self.agent),
             ])
             .preempt(self.agent, [
+                postquest_conversion.prepare(self.agent),
+                postquest_frost.coast(self.agent),
                 quest_castle_stock.repel_guards(self.agent),
-                quest_castle_stock.finish_outfitting(self.agent),
-                endgame_bridge.strategy(self.agent),
-            ])
-            .preempt(self.agent, [
+                self.agent.eat_before_faint(),
                 self.agent.emergency_strategy(),
             ])
             # dive-audit (KNOWN_ITEMS, known_items.py): in mortal danger while diving (critically low HP, or the last

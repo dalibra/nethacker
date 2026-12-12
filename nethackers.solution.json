@@ -1,13 +1,14 @@
 {
   "schema": "nethackers.solution/v1",
-  "name": "val-pilgrimage-1",
+  "name": "val-provisioned-tower-2",
   "root": ".",
   "parents": [
+    "github.com/dalibra/nethacker@2d7b3fbd7e842bb13f1045eec48a447ed8548cd7",
+    "github.com/dalibra/nethacker@3bde6fc64d01d1ec693ccf6fb53634fc43f2dfa4",
+    "github.com/dalibra/nethacker@e7e61912e7170ed6508fe1ab5558cecb873cbfa1",
     "github.com/dalibra/nethacker@dc7b687f9e44dd0acb577ef8ed81b64f23bfb00a",
-    "github.com/dalibra/nethacker@68731d509bbdbae25f69f4969a395a6d332a4669",
-    "github.com/dalibra/nethacker@7ff122730f5feba86c29c755cb6ddccabc860459",
-    "github.com/dalibra/nethacker@77843e1d398ffe5a4be7d310f04beff64c468684",
-    "github.com/dalibra/nethacker@9f7d9298a38337375f86b2604b6a5e22e6c6cd85",
+    "github.com/IlyaBolkisev/nethacker@3ada15dc0f2716878de375b422424b320692f2fa",
+    "github.com/dalibra/nethacker@c9c35e3da1c0f4cdc13fb537f306dc74a898afe5",
     "github.com/dalibra/nethacker@c1834d2ab90fb52b89f43c9e49412394c850ef45",
     "github.com/tabt/nethacker@72dd9b522e45d91c4cfe28a534079ed9b90e2ea4",
     "github.com/zarutskiysy/nethack@9c1cc902b6d9d88e6a14e0c9e5dc7494d9882bcd",
@@ -28,7 +29,13 @@
     "github.com/daglar-dragomirov/nethacker@07dddd9ebbb7ff8b64c33afb830eb5fcc8394977",
     "github.com/daglar-dragomirov/nethacker@11376cd5708ee30655f24b580e401040a3247abe",
     "github.com/daglar-dragomirov/nethacker@cc23cb3c053e5424e674067b868f86b90ab8a2a8",
-    "github.com/daglar-dragomirov/nethacker@ea136d0d2bed824b4a22d024baefe463ec1ac666"
+    "github.com/daglar-dragomirov/nethacker@ea136d0d2bed824b4a22d024baefe463ec1ac666",
+    "github.com/IlyaBolkisev/nethacker@a63caca8e110df2e7767313f09218fe9781b0a53",
+    "github.com/IlyaBolkisev/nethacker@370850b369124f6a764e046b405b6fa25bedc562",
+    "github.com/IlyaBolkisev/nethacker@1d149f71e2f932c85984dd1686bc3a6132ed4601",
+    "github.com/IlyaBolkisev/nethacker@be9cdf41f992604c6d95702640e36f36b922714e",
+    "github.com/IlyaBolkisev/nethacker@baf1b1ca9ea4f5f0ef8187c19024d5d635c08738",
+    "github.com/IlyaBolkisev/nethacker@5794a6911f54b4ffa3bb146e6a919196667249f6"
   ],
   "influences": [
     "github.com/CleverShovel/nethacker@0d1fb22498024cdcac06be9d15d0f70e8cae803c",
@@ -69,22 +76,5 @@
     "github.com/vlomshakov/nethacker@8b492ce95e6988b0eae2de84aef1379f885a1306",
     "github.com/vlomshakov/nethacker@9ef4063cf36fa1d26416d11e83ef7fb1575e9ada"
   ],
-  "entrypoint": "bot.py",
-  "licenses": [
-    {
-      "file": "LICENSE",
-      "covers": "AutoAscend-derived engines and adapters",
-      "license": "MIT"
-    },
-    {
-      "file": "LICENSE_DT6A_ad7a",
-      "covers": "DT6A-derived code",
-      "license": "MIT"
-    },
-    {
-      "file": "nhbot/NETHACK_LICENSE",
-      "covers": "NetHack room layouts adapted from dat/tower.des, dat/yendor.des, dat/gehennom.des and dat/endgame.des",
-      "license": "NGPL"
-    }
-  ]
+  "entrypoint": "bot.py"
 }

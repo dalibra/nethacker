@@ -512,6 +512,11 @@ def deep_poly_escape_strategy(dive):
 
     def f():
         agent = dive.agent
+        from . import postquest_guard, quest_castle_stock
+        if (quest_castle_stock.at_castle(agent) and postquest_guard.has_reflecting_armor(agent)
+                and agent.blstats.hitpoints>.15*agent.blstats.max_hitpoints):
+            yield False
+            return
         if not jf_config.CASTLE_POLY:
             yield False
             return

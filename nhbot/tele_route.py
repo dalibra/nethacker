@@ -122,6 +122,8 @@ def note_asked(agent, text):
 def _wand_source(agent):
     """The wish comes from a wand of wishing (an engrave-test or a zap just now, or one we know): >= 2 wishes. A
     throne, fountain or lamp gives one, and a ring of teleport control alone scores nothing."""
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        return False
     return wishing_wand(agent) is not None or \
         agent.step_count - getattr(agent, '_last_wand_use_step', -10 ** 9) <= 60
 
@@ -137,34 +139,12 @@ def _tc_known(agent):
     return False
 
 
-def _start_castle_wand(agent):
-    """A newly opened Castle chest can supply a second, independently rechargeable wand."""
-    origin = getattr(agent, '_quest_untouched_wand_square', None)
-    if (origin is None or origin != (agent.current_level().key(), agent.blstats.y, agent.blstats.x)
-            or getattr(agent, '_quest_new_castle_wand', False)):
-        return
-    message = (agent.single_message or '').lower()
-    if 'for what do you wish' not in message and 'may wish for an object' not in message:
-        return
-    wand = wishing_wand(agent)
-    if wand is None:
-        return
-    agent._quest_new_castle_wand = True
-    agent._wish_recharged = False
-    agent._charging_asked = False
-    agent._tele_zaps = 0
-    agent.inventory.empty_wands.discard(wand.text)
-    scroll = next((i for i in _items(agent) if i.is_unambiguous() and i.object == CHARGING_SCROLL
-                   and i.status != i.CURSED), None)
-    agent._charging_letter = agent.inventory.items.get_letter(scroll) if scroll is not None else None
-    agent.log('QUEST CASTLE starting a new charge cycle for the wand from the tower chest')
-
-
 def route_wish(agent):
+    if getattr(agent, 'wish_source', None) == 'lamp':
+        from . import quest_kit
+        return quest_kit.wish(agent)
     if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False):
         return None
-    if getattr(agent, '_quest_untouched_wand_square', None) is not None:
-        _start_castle_wand(agent)
     if _charging_wanted(agent):
         return WISH_CHARGING
     if jf_config.QUEST_KIT:
@@ -242,6 +222,9 @@ def _wallwalker_ok(agent):
 
 def teleport_route_strategy(agent):
     def f():
+        if getattr(agent, '_quest_keep_wand_for_vlad', False):
+            yield False
+            return
         if not jf_config.WISH_TELEPORT_ROUTE or getattr(agent, '_tele_route_done', False) or \
                 (agent.character.prop.polymorph and not _wallwalker_ok(agent)):
             yield False

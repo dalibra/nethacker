@@ -12,15 +12,19 @@ from .expedition_inventory import known_inventory, ObservedWands
 from .gehennom_journey import GehennomJourney
 from .tower_route import TowerRoute
 from .wizard_approach import WizardApproach
+from .postquest_moat import MoatGuard
 from .wizard_scry import WizardScry
+from .postquest_duel import DuelKit
+from .wizard_duel import WizardDuel
 
 
 class FieldExpedition:
-    def __init__(self, driver, observation, fresh_driver):
+    def __init__(self, driver, observation, fresh_driver, prior_knowledge):
         self.original = driver
         self.driver = driver
         self.levels = getattr(driver._agent, 'levels', {})
-        self.known = dict(driver._agent.inventory.item_manager.glyph_to_object)
+        self.known = dict(prior_knowledge)
+        self.known.update(driver._agent.inventory.item_manager.glyph_to_object)
         if fresh_driver:
             self.driver = type(driver)()
             self.driver.reset(observation)
@@ -30,8 +34,11 @@ class FieldExpedition:
                 manager.object_to_glyph[obj] = glyph
         self.equipment = DeepOrb()
         self.wands = ObservedWands()
+        self.moat = MoatGuard(3, True, True)
         self.scry = WizardScry()
         self.defense = ExpeditionDefense()
+        self.duel_kit = DuelKit(None, True, False, False, 'shelter', False, False)
+        self.duel = WizardDuel()
         self.approach = WizardApproach()
         self.artifacts = ArtifactLoot()
         self.tower = TowerRoute()
@@ -55,7 +62,14 @@ class FieldExpedition:
             if key is None:
                 key = self.return_trip.key(obs)
         elif branch in (1, 6) or self.journey.sick_escape:
-            key = self.equipment.key(obs)
+            inside = self.scry.wizard_bottom is not None and self.scry.wizard_bottom[1] - 2 == depth
+            key = self.duel_kit.key(obs, self.tower, self.artifacts, inside)
+            if key is None:
+                key = self.duel.key(obs)
+            if key is None and self.scry.wizard_bottom is not None:
+                key = self.moat.key(obs)
+            if key is None:
+                key = self.equipment.key(obs)
             if key is None:
                 key = self.scry.key(obs, self.tower)
             if key is None:

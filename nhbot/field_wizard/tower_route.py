@@ -31,6 +31,9 @@ VLAD, WIZ = (
 HIGH_PRIEST = next(
     i for i in range(nh.NUMMONS) if nh.permonst(i).mname == "high priest"
 )
+ALIGNED_PRIEST = next(
+    i for i in range(nh.NUMMONS) if nh.permonst(i).mname == "aligned priest"
+)
 STEPS = [(-1, 0, "k"), (0, -1, "h"), (0, 1, "l"), (1, 0, "j")]
 DIRECTIONS = {
     (dy, dx): key
@@ -107,6 +110,7 @@ class TowerRoute:
         self.priest_angry = False
         self.priest_rays = 0
         self.priest_last_ray = -100
+        self.sanctum_approach_ray = -100
         self.amulet_carrier = HIGH_PRIEST
         self.horn_turn = -100
         self.amulet_search_turn = -100
@@ -910,7 +914,6 @@ class TowerRoute:
             action = self.pack.open(obs, "of full healing")
             if action is not None:
                 return action
-            return None
         glyphs = obs["glyphs"]
         priests = [
             tuple(map(int, p)) for p in np.argwhere(glyphs == self.amulet_carrier)
@@ -943,6 +946,31 @@ class TowerRoute:
                     )
             if (dy, dx) in DIRECTIONS:
                 return ord(DIRECTIONS[dy, dx])
+        if not self.priest_angry and now > self.sanctum_approach_ray + 1 and self._ray_safe(bag):
+            death = self._item(bag, ["wand of death"])
+            charges = death and re.search(r"\(\d+:(\d+)\)", dict(bag)[death])
+            if charges and int(charges[1]) >= 2:
+                lanes = []
+                for (dy, dx), key in DIRECTIONS.items():
+                    hits = []
+                    for steps in range(1, 7):
+                        p = pos[0] + steps * dy, pos[1] + steps * dx
+                        if not (0 <= p[0] < glyphs.shape[0] and 0 < p[1] < glyphs.shape[1]):
+                            break
+                        symbol = int(glyphs[p])
+                        if symbol == O or O + 1 <= terrain[p] <= O + 11 or terrain[p] in (O + 15, O + 16):
+                            break
+                        if nh.GLYPH_PET_OFF <= symbol < nh.GLYPH_INVIS_OFF:
+                            hits.clear()
+                            break
+                        if symbol == ALIGNED_PRIEST:
+                            hits.append(steps)
+                    if hits:
+                        lanes.append((len(hits), -hits[0], key))
+                if lanes:
+                    self.sanctum_approach_ray = now
+                    return self.queue(nh.Command.ZAP, (("what do you want",), death),
+                                      (("direction",), ord(max(lanes)[2])))
         grounds = [
             tuple(map(int, p))
             for p in np.argwhere(

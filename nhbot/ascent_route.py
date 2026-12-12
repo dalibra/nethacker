@@ -303,6 +303,24 @@ class AscentRoute:
         if not int(b[nh.NLE_BL_HPMAX]):
             return None
         msg = text(obs["message"]).lower()
+        # Once the Amulet is carried this route is the one that gets to answer.
+        # A horned devil's bullwhip drops Excalibur on this square; the next
+        # recorded key is another melee swing, and autopickup does not fire.
+        if "yanks" in msg and "excalibur" in msg and "from your" not in msg:
+            self._need_wield = True
+            if obs["misc"][2]:
+                return ord(" ")
+            if not any(obs["misc"]):
+                return ord(",")
+        if getattr(self, "_need_wield", False) and not any(obs["misc"]):
+            bag = inventory(obs)
+            blade = next(
+                (letter for letter, raw in bag if "excalibur" in raw and "weapon in hand" not in raw),
+                None,
+            )
+            self._need_wield = False
+            if blade is not None:
+                return self.motion.queue(nh.Command.WIELD, (("what do you want",), blade))
         if self.terrain_view.stage is not None:
             return self.terrain_view.key(obs, self.motion.mem[level])
         if self.stair_source == (level, pos) and (
@@ -520,7 +538,7 @@ class AscentRoute:
                 return self.motion.queue(
                     nh.Command.PUTON, (("what do you want",), life)
                 )
-        if depth < -1 and any(
+        if (depth < -1 or level[0] == 1) and any(
             ("pick-axe" in raw or "mattock" in raw) and "weapon in hand" in raw
             for _, raw in bag
         ):
@@ -868,7 +886,15 @@ class AscentRoute:
             if lev:
                 self.tried[level, "lev"] = now + 5
                 return self.motion.queue(nh.Command.QUAFF, (("what do you want",), lev))
-        if depth > 0:
+        if depth > 0 and level == (1, 1):
+            # The Valley upstairs return to the castle. The magic portal is the
+            # Plane of Earth entrance, and it is on this level while the Amulet is carried.
+            observed = [tuple(int(v) for v in p) for p in np.argwhere(glyphs == PORTAL)]
+            direction = ">"
+            if pos in observed:
+                return ord(">")
+            targets = observed
+        elif depth > 0:
             direction = ">" if level[0] in (4, 6) else "<"
             staircodes = (O + 24, O + 26) if direction == ">" else (O + 23, O + 25)
             targets = [
@@ -942,6 +968,7 @@ class AscentRoute:
         if (
             depth > 0
             and level[0] == 1
+            and level != (1, 1)
             and 1 <= level[1] <= 18
             and self.tried.get((level, "rise"), -1) < now
         ):
@@ -1039,7 +1066,7 @@ class AscentRoute:
             )
             if (
                 lift
-                and (level[1] > 1 or level == (1, 1))
+                and level[1] > 1
                 and self.tried.get((level, "rise"), -1) < now
             ):
                 self.tried[level, "rise"] = now + 25
@@ -1115,8 +1142,8 @@ class AscentRoute:
         if not can_dig:
             return None
         costs = np.full(terrain.shape, 9999, np.int16)
-        costs[(terrain >= O + 1) & (terrain <= O + 11)] = 10
-        costs[(terrain == 0) & (obs["glyphs"] == O)] = 12
+        costs[(terrain >= O + 1) & (terrain <= O + 11)] = 9999 if level[0] == 1 else 10
+        costs[(terrain == 0) & (obs["glyphs"] == O)] = 9999 if level[0] == 1 else 12
         costs[walking] = 1
         costs[np.isin(terrain, [O + 15, O + 16])] = 3
         costs[obs["glyphs"] == nh.GLYPH_OBJ_OFF + 447] = 8
@@ -1186,6 +1213,19 @@ class AscentRoute:
         if not choices:
             return None
         _, _, tile, key = min(choices)
+        # The goal is often a staircase on floor. The square we would actually
+        # apply the pick to is this neighbour. Gehennom stone does not dig, and
+        # returning None here lets the caller walk the floor instead.
+        if level[0] == 1:
+            tile_glyph = int(obs["glyphs"][tile])
+            wallish = (
+                0 < int(terrain[tile]) - O <= 11
+                or tile_glyph == O
+                or O < tile_glyph <= O + 11
+            )
+            if wallish:
+                self.hard.setdefault(level, set()).add(tile)
+                return None
         self.last_action = (level, pos, tile)
         boulder = int(obs["glyphs"][tile]) == nh.GLYPH_OBJ_OFF + 447
         if boulder:
